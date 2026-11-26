@@ -201,6 +201,12 @@ class MultiUAVEnv(ParallelEnv):
         self.on_time_bonus = float(getattr(self.config, "on_time_bonus", 10.0) or 0.0)
         self.dual_region_bursts = bool(getattr(self.config, "dual_region_bursts", False))
         self.share_knowledge = bool(getattr(self.config, "share_knowledge", True))
+        # TAES rework knobs (defaults reproduce the legacy behaviour)
+        # separate_outcome_rng: draw stochastic engagement outcomes from their own stream so the
+        #   scenario (threat spawns) is identical across methods for a given seed (common random numbers).
+        # idle_policy: "rtb" (legacy: idle UAVs return to base) or "patrol" (area-partition patrol loops).
+        self.separate_outcome_rng = bool(getattr(self.config, "separate_outcome_rng", False))
+        self.idle_policy = str(getattr(self.config, "idle_policy", "rtb") or "rtb")
         self.commit_horizon = int(getattr(self.config, "commit_horizon", 0) or 0)
         self.reassign_penalty = float(getattr(self.config, "reassign_penalty", 0.0) or 0.0)
         self.escort_enabled = bool(getattr(self.config, "escort_enabled", False))
@@ -536,6 +542,11 @@ class MultiUAVEnv(ParallelEnv):
         self.rndObsGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))
         self.rndTgtGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))        
         self.rndMissionGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))
+        # Outcome stream derived without consuming rndAgentGen, so scenario draws stay unchanged.
+        if self.separate_outcome_rng:
+            self.rndOutcomeGen = random.Random((int(self._seed) * 2654435761 + 97) % MAX_INT)
+        else:
+            self.rndOutcomeGen = self.rndAgentGen
         #print("Seed:",self._seed)
         #print (self.rndAgentGen.random(),self.rndObsGen.random(),self.rndTgtGen.random())
                                 
@@ -989,7 +1000,9 @@ class MultiUAVEnv(ParallelEnv):
                         # back to base. It stays available: if the allocator hands it a new
                         # task, allocate() switches it to state 1 and it diverts to the task.
                         idle_task = len(agent.tasks) == 0 or agent.tasks[0].id == 0
-                        if idle_task and np.linalg.norm(agent.position - self.bases[0]) > agent.max_speed + 5:
+                        if idle_task and self.idle_policy == "patrol":
+                            agent.state = 4
+                        elif idle_task and np.linalg.norm(agent.position - self.bases[0]) > agent.max_speed + 5:
                             agent.state = 3                                     
                 
                     #------------------- HAS TASK ------------------#                                                                                
@@ -1120,6 +1133,19 @@ class MultiUAVEnv(ParallelEnv):
                             avoid_vector = core_sim.SimCore.avoid_obstacles(agent.position.tolist(), obs_array, movement.tolist())
                             avoid_vector = np.array(avoid_vector)
                                                                                                                         
+                    #----------------PATROL (IDLE, idle_policy="patrol")--------------
+                    if agent.state == 4:
+                        idle_task = len(agent.tasks) == 0 or agent.tasks[0].id == 0
+                        if not idle_task:
+                            agent.state = 1
+                        else:
+                            wp = self._patrol_waypoint(agent)
+                            if np.linalg.norm(wp - agent.position) < agent.max_speed + 1:
+                                agent._patrol_idx = getattr(agent, "_patrol_idx", 0) + 1
+                                wp = self._patrol_waypoint(agent)
+                            movement = EnvUtils.norm_vector(wp - agent.position)
+                            avoid_vector = np.zeros(2)
+
                     movement = EnvUtils.norm_vector(movement + avoid_vector) * agent.max_speed
                                                                                 
                     agent.position = agent.position + movement 
@@ -1579,6 +1605,19 @@ class MultiUAVEnv(ParallelEnv):
         idle = sum(1 for a in live if (not a.tasks) or a.tasks[0].id == 0)
         self._idle_reserve_steps += idle
 
+    def _patrol_waypoint(self, agent):
+        """Area-partition patrol: agent k loops a square inside grid cell k (cells tile the map)."""
+        n = max(len(self.agents_obj), 1)
+        cols = int(np.ceil(np.sqrt(n * self.area_width / max(self.area_height, 1.0))))
+        rows = int(np.ceil(n / max(cols, 1)))
+        k = self.agents_obj.index(agent) if agent in self.agents_obj else 0
+        cw, ch = self.area_width / cols, self.area_height / rows
+        cx, cy = (k % cols + 0.5) * cw, (k // cols + 0.5) * ch
+        hx, hy = 0.3 * cw, 0.3 * ch
+        loop = [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+        dx, dy = loop[getattr(agent, "_patrol_idx", 0) % 4]
+        return np.array([cx + dx, cy + dy], dtype=float)
+
     def known_tasks_for(self, agent_name=None):
         """Tasks visible to one agent, or union of team knowledge if agent_name is None."""
         if agent_name is not None:
@@ -1810,7 +1849,7 @@ class MultiUAVEnv(ParallelEnv):
         neutralize_prob = avg_diff / (avg_diff + 1)  
 
        
-        rnd = self.rndAgentGen.random()
+        rnd = self.rndOutcomeGen.random()
                        
         if rnd < neutralize_prob:        
             

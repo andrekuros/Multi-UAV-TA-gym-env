@@ -74,6 +74,32 @@ Import Attention\* / PairCost classes from their modules (not `Hybrid/__init__.p
 
 **Classical baselines:** Local/Global Hungarian, Cap-Greedy, CBBA-Replan; for escort also Coalition-Hungarian, Local-CBBA-Coalition, Local-PI-Coalition.
 
+## TAES study harness (`experiments/taes/`, branch `taes-rework`)
+
+The TAES rework treats the **replanning policy**, **information model** and **idle posture** as explicit
+experimental factors applied identically to every allocator.
+
+| Factor | Options |
+|--------|---------|
+| Method `<Info>-<Solver>[-Feas]` | Info: `Local` (per-UAV mask), `Team` (fused C2 picture), `Global` (no mask). Solver: `Hungarian`, `CBBA`, `PI`, `UrgencyPair`, `AttContextPair`/`MLPContextPair`/`GNNContextPair` (local only). `-Feas`: drop edges that cannot finish before the hard deadline. |
+| Replan `--replan` | `P<k>` every k steps (clock), `S<k>` k steps since last replan (legacy), `E` events, `D` discovery (a UAV's known set grew), `A` every step; join with `+`, e.g. `S20+E+D`. Legacy Local/Global/CBBA/PI = `S20+E`; legacy hybrids = `P15+E`. |
+| Idle `--idle` | `rtb` (legacy: return to base) or `patrol` (area-partition patrol loops). |
+| Seeds `--split` | `test` = 0–199, `val` = 5000–5199; training uses ≥100000 (`experiments/taes/seeds.py`). |
+| CRN | On by default: engagement outcomes use a separate RNG stream so each seed's scenario is identical across methods (`--no-crn` = legacy). |
+
+```bash
+python -m experiments.taes.run --cases WPS_attn \
+  --methods Local-Hungarian,Local-Hungarian-Feas,Team-Hungarian,Global-Hungarian,Local-UrgencyPair \
+  --replan S20+E,P15+E,S20+E+D --idle rtb,patrol --split test --n 200 \
+  --out experiments/results/taes/attn_grid.csv
+python -m experiments.taes.stats experiments/results/taes/attn_grid.csv \
+  --baseline "Local-Hungarian|S20+E|rtb" --metric n_on_time
+python -m pytest tests -q   # harness identities (AWACS, CRN, replan grammar)
+```
+
+Python 3.13: build the Rust core with `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 maturin develop --release`
+(PyO3 0.21 officially supports up to 3.12). The TAES harness does not need `tianshou`.
+
 ## Train / eval quick-start
 
 Checkpoints write to `dqn_Custom/` (gitignored). Result CSVs under `experiments/results/` are generated locally (`*.csv` gitignored).
