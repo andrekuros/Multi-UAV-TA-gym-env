@@ -86,6 +86,12 @@ experimental factors applied identically to every allocator.
 | Idle `--idle` | `rtb` (legacy: return to base) or `patrol` (area-partition patrol loops). |
 | Seeds `--split` | `test` = 0–199, `val` = 5000–5199; training uses ≥100000 (`experiments/taes/seeds.py`). |
 | CRN | On by default: engagement outcomes use a separate RNG stream so each seed's scenario is identical across methods (`--no-crn` = legacy). |
+| Progress | On by default: a UAV released by an allocation reset and re-assigned the task it was servicing resumes it (`--legacy-reset` = legacy restart-from-zero; with `--no-crn --legacy-reset` the original numbers are reproduced seed-for-seed, see `tests/`). |
+
+**Benchmarks and bound.**
+- `Oracle-Clairvoyant`: knows the seed's whole pop-up script (two-pass: a recording run, then the planned run), full information, deadline mask, and pre-positions idle UAVs at upcoming spawns. A strong heuristic, not a proof of optimality.
+- `WPS_attn_det`: WPS_attn with static pop-ups only (no moving threats / stochastic engagements), same fleet, fronts, windows, sensing and attrition.
+- `TaskAllocation/OptimizationBased/wps_bound.py`: exact MILP (multi-vehicle orienteering with time windows, multi-pass service) built as a *relaxation* of the simulator, so its optimum/dual bound upper-bounds the on-time count of any policy on `WPS_attn_det`. `Oracle-MILPReplay` executes the routes of a conservative version of the same MILP in the simulator (an achievable clairvoyant value); the CSV reports `milp_bound`.
 
 ```bash
 python -m experiments.taes.run --cases WPS_attn \

@@ -55,6 +55,12 @@ class UAV:
     def allocate(self, task, time_step):
                 
         if task not in self.tasks and task.status != 2:
+            # preserve_progress (TAES rework): a UAV released by an allocation reset that is
+            # re-assigned the task it was already servicing resumes it instead of restarting.
+            resume = (getattr(self, "preserve_progress", False) and self.re_eval
+                      and self.last_task is task and getattr(self, "_released_start", -1) >= 0)
+            resume_start = getattr(self, "_released_start", -1)
+            self._released_start = -1
            
             self.re_eval = False
             self.last_task = None
@@ -70,8 +76,12 @@ class UAV:
                     
                     if self.tasks[0].id == 0 or len(self.tasks) == 0:
                         self.tasks[0] = task
-                        self.task_start = -1
-                        self.state = 1
+                        if resume:
+                            self.task_start = resume_start
+                            self.state = 2
+                        else:
+                            self.task_start = -1
+                            self.state = 1
                     else:
                         self.tasks.append(task)
 

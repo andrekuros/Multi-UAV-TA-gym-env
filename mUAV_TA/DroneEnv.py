@@ -207,6 +207,9 @@ class MultiUAVEnv(ParallelEnv):
         # idle_policy: "rtb" (legacy: idle UAVs return to base) or "patrol" (area-partition patrol loops).
         self.separate_outcome_rng = bool(getattr(self.config, "separate_outcome_rng", False))
         self.idle_policy = str(getattr(self.config, "idle_policy", "rtb") or "rtb")
+        # preserve_progress: re-assigning a released UAV to the task it was servicing resumes
+        #   the service timer (legacy: every allocation reset restarts service from zero).
+        self.preserve_progress = bool(getattr(self.config, "preserve_progress", False))
         self.commit_horizon = int(getattr(self.config, "commit_horizon", 0) or 0)
         self.reassign_penalty = float(getattr(self.config, "reassign_penalty", 0.0) or 0.0)
         self.escort_enabled = bool(getattr(self.config, "escort_enabled", False))
@@ -539,6 +542,7 @@ class MultiUAVEnv(ParallelEnv):
 
         #print("Call reset_seed :", self._seed)
         self.rndAgentGen = random.Random(self._seed)
+        self.spawn_log = []
         self.rndObsGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))
         self.rndTgtGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))        
         self.rndMissionGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))
@@ -620,6 +624,7 @@ class MultiUAVEnv(ParallelEnv):
                                                 self) 
                 self.agents_obj[agent_id] = agent 
                 agent.max_speed = agent.max_speed / self.simulation_frame_rate * 0.02            
+                agent.preserve_progress = self.preserve_progress
                 self.agent_by_name[agent.name] = agent #Agent.name is a nique name with type letter and order inside type
         
                                
@@ -932,7 +937,10 @@ class MultiUAVEnv(ParallelEnv):
                                 distance_reward += self.calculate_agent_expected_reward(agent)                                                  
                                                                                                 
                                 #Agent state as doing task
-                                if agent.state != 1 and agent.state != -1: 
+                                if agent.state != 1 and agent.state != -1 and not (
+                                    self.preserve_progress and agent.state == 2 and agent.task_start >= 0
+                                    and agent.tasks and agent.tasks[0] is task
+                                ):
                                     agent.state = 1
 
                                 if (
@@ -1000,7 +1008,7 @@ class MultiUAVEnv(ParallelEnv):
                         # back to base. It stays available: if the allocator hands it a new
                         # task, allocate() switches it to state 1 and it diverts to the task.
                         idle_task = len(agent.tasks) == 0 or agent.tasks[0].id == 0
-                        if idle_task and self.idle_policy == "patrol":
+                        if idle_task and (self.idle_policy == "patrol" or getattr(agent, "_goto", None) is not None):
                             agent.state = 4
                         elif idle_task and np.linalg.norm(agent.position - self.bases[0]) > agent.max_speed + 5:
                             agent.state = 3                                     
@@ -1124,6 +1132,8 @@ class MultiUAVEnv(ParallelEnv):
 
 
                     #----------------RETURNING BASE (NO TASK)--------------------
+                    if agent.state == 3 and getattr(agent, "_goto", None) is not None:
+                        agent.state = 4
                     if agent.state == 3:
                                                                 
                         if np.linalg.norm(agent.position - self.bases[0]) < agent.max_speed + 5:
@@ -1138,6 +1148,19 @@ class MultiUAVEnv(ParallelEnv):
                         idle_task = len(agent.tasks) == 0 or agent.tasks[0].id == 0
                         if not idle_task:
                             agent.state = 1
+                        elif getattr(agent, "_goto", None) is not None:
+                            # Planner-controlled pre-positioning: fly to the waypoint and hold.
+                            gap = np.asarray(agent._goto, dtype=float) - agent.position
+                            if np.linalg.norm(gap) > agent.max_speed:
+                                movement = EnvUtils.norm_vector(gap)
+                            else:
+                                agent.position = np.asarray(agent._goto, dtype=float).copy()
+                                movement = np.zeros(2)
+                            avoid_vector = np.zeros(2)
+                        elif self.idle_policy != "patrol":
+                            agent.state = 3
+                            movement = np.zeros(2)
+                            avoid_vector = np.zeros(2)
                         else:
                             wp = self._patrol_waypoint(agent)
                             if np.linalg.norm(wp - agent.position) < agent.max_speed + 1:
@@ -1477,6 +1500,8 @@ class MultiUAVEnv(ParallelEnv):
                     if len(agent.tasks) > 0:
                         agent.re_eval = True
                         agent.last_task = agent.tasks[0]
+                        serving = agent.state == 2 and agent.tasks[0].id != 0 and agent.task_start >= 0
+                        agent._released_start = agent.task_start if serving else -1
                     
                     agent.desallocateAll()
                     available_agents.add(agent.typeIdx)
@@ -1516,10 +1541,17 @@ class MultiUAVEnv(ParallelEnv):
 
     def _register_dynamic_task(self, task):
         """Apply hard window + delayed/local reveal for a newly created pop-up task."""
+        # Scenario script: what spawned, where and when (policy-independent under CRN).
+        self.spawn_log.append({
+            "t": int(self.time_steps), "id": int(task.id), "type": str(task.type),
+            "x": float(task.position[0]), "y": float(task.position[1]),
+        })
         if self.hard_windows and getattr(task, "hard_deadline", None) is None:
             task.hard_deadline = self.time_steps + self.window_length
             task.task_window = (self.time_steps, task.hard_deadline)
             self.n_windowed_tasks += 1
+        if getattr(task, "hard_deadline", None) is not None:
+            self.spawn_log[-1]["deadline"] = int(task.hard_deadline)
         # Delayed global reveal, then local sensing can discover earlier for nearby agents
         if self.threat_delay > 0 or self.sense_radius > 0:
             reveal_t = self.time_steps + max(self.threat_delay, 0)

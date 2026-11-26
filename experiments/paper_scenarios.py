@@ -318,6 +318,17 @@ COP_CUE_CASES = [
     "WPS_attn_COP_cue_d18",
 ]
 
+# Deterministic variant for the exact MILP upper bound (TAES): same fleet, fronts, windows,
+# sensing and attrition as WPS_attn, but every windowed task is a static pop-up (Att/Rec
+# online arrival) instead of a moving threat with a stochastic engagement. Arrival rate is
+# raised so the windowed load (~26 tasks/episode) matches WPS_attn.
+CASE_SPECS["WPS_attn_det"] = {
+    **_copy.deepcopy(_WPS_ATTN_BASE),
+    "label": "WPS Attn deterministic pop-ups (bound variant)",
+    "threats_list": [],
+    "arrival_rate": 0.20,
+}
+
 # Aliases matching older eval names
 CASE_SPECS["scal_None"] = CASE_SPECS["static_strike"]
 CASE_SPECS["train_mixed"] = CASE_SPECS["recon_strike_mix"]

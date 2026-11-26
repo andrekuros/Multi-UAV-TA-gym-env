@@ -34,11 +34,12 @@ from experiments.taes.seeds import seeds_for  # noqa: E402
 from mUAV_TA.DroneEnv import MultiUAVEnv  # noqa: E402
 
 FIELDS = [
-    "case", "method", "replan", "idle", "crn", "seed",
+    "case", "method", "replan", "idle", "crn", "preserve", "seed",
     "S_WPS", "n_on_time", "n_missed_windows", "n_windowed_tasks", "on_time_rate",
     "replans", "trig_period", "trig_event", "trig_discovery", "trig_always",
     "n_task_switches", "n_reallocations", "total_distance", "reserve_idle_fraction",
-    "threats_intercepted", "losses", "decision_ms_mean", "decision_ms_max",
+    "threats_intercepted", "losses", "decision_ms_mean", "decision_ms_max", "script_match",
+    "milp_bound", "milp_incumbent", "milp_secs",
 ]
 
 
@@ -55,19 +56,46 @@ def _apply(env, pairs):
     return actions
 
 
-def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: bool = True,
-                ckpt_dir: str | None = None) -> dict:
-    spec = CASE_SPECS[case]
+def make_env(case: str, idle: str, crn: bool, preserve: bool = True) -> MultiUAVEnv:
     flags = dict(WPS_ENV_FLAGS)
     flags["capability_mask"] = False
     flags["saturate_mask"] = False
-    cfg = make_config(spec, flags)
+    cfg = make_config(CASE_SPECS[case], flags)
     cfg.multiple_tasks_per_agent = True
     cfg.separate_outcome_rng = bool(crn)
     cfg.idle_policy = idle
-    env = MultiUAVEnv(cfg)
+    cfg.preserve_progress = bool(preserve)
+    return MultiUAVEnv(cfg)
+
+
+def record_script(case: str, seed: int, crn: bool = True, preserve: bool = True) -> list:
+    """Scenario script for a seed: run a cheap reference policy and log every pop-up spawn.
+    Under CRN the script does not depend on the policy (see tests/test_taes_infra.py)."""
+    env = make_env(case, "rtb", crn, preserve)
     _, info = env.reset(seed=seed)
-    plan = build_method(method, env, ckpt_dir=ckpt_dir, seed=seed)
+    plan = build_method("Global-Hungarian", env, seed=seed)
+    pol = ReplanPolicy("S20+E")
+    done = {a: False for a in env.agents}
+    trunc = {a: False for a in env.agents}
+    while not all(done.values()) and not all(trunc.values()):
+        ev = _events(info)
+        act = _apply(env, plan(env, ev)) if pol.should_replan(env.time_steps, ev, env.agent_visibility_map()) else {}
+        _, _, done, trunc, info = env.step(act)
+    return list(env.spawn_log)
+
+
+def _script_key(log):
+    return [(e["t"], e["type"], round(e["x"], 3), round(e["y"], 3)) for e in log]
+
+
+def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: bool = True,
+                ckpt_dir: str | None = None, preserve: bool = True) -> dict:
+    """preserve=True (TAES default): a UAV released by an allocation reset and re-assigned the
+    task it was servicing resumes it; preserve=False is the legacy restart-from-zero."""
+    script = record_script(case, seed, crn, preserve) if method.startswith("Oracle") else None
+    env = make_env(case, idle, crn, preserve)
+    _, info = env.reset(seed=seed)
+    plan = build_method(method, env, ckpt_dir=ckpt_dir, seed=seed, script=script)
     policy = ReplanPolicy(replan)
     done = {a: False for a in env.agents}
     trunc = {a: False for a in env.agents}
@@ -85,7 +113,7 @@ def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: 
     m = latest or {}
     n_on, n_miss = int(env.n_on_time), int(env.n_missed_windows)
     return {
-        "case": case, "method": method, "replan": replan, "idle": idle, "crn": int(bool(crn)), "seed": seed,
+        "case": case, "method": method, "replan": replan, "idle": idle, "crn": int(bool(crn)), "preserve": int(bool(preserve)), "seed": seed,
         "S_WPS": float(m.get("S_WPS", env.compute_s_wps())),
         "n_on_time": n_on, "n_missed_windows": n_miss, "n_windowed_tasks": int(env.n_windowed_tasks),
         "on_time_rate": n_on / max(n_on + n_miss, 1),
@@ -99,6 +127,10 @@ def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: 
         "losses": int(m.get("Losses", 0)),
         "decision_ms_mean": float(np.mean(dms)) if dms else 0.0,
         "decision_ms_max": float(np.max(dms)) if dms else 0.0,
+        "script_match": -1 if script is None else int(_script_key(script) == _script_key(env.spawn_log)),
+        "milp_bound": float(getattr(env, "_milp_solution", {}).get("bound", float("nan"))),
+        "milp_incumbent": float(getattr(env, "_milp_solution", {}).get("incumbent", float("nan"))),
+        "milp_secs": float(getattr(env, "_milp_solution", {}).get("secs", float("nan"))),
     }
 
 
@@ -116,12 +148,14 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=200)
     ap.add_argument("--no-crn", action="store_true", help="legacy shared RNG for outcomes and spawns")
     ap.add_argument("--ckpt-dir", default=None)
+    ap.add_argument("--legacy-reset", action="store_true",
+                    help="legacy: re-assigning a released UAV restarts its service timer")
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
     jobs = [
-        (c, m, r, i, s, not a.no_crn, a.ckpt_dir)
+        (c, m, r, i, s, not a.no_crn, a.ckpt_dir, not a.legacy_reset)
         for c, m, r, i in itertools.product(a.cases.split(","), a.methods.split(","), a.replan.split(","), a.idle.split(","))
         for s in seeds_for(a.split, a.n)
     ]

@@ -6,6 +6,7 @@ fig_taes_pareto     on-time completions vs replans/episode and vs reassignments/
                     each information model x replan policy (WPS_attn, return-to-base idle).
 fig_taes_contrasts  matched paired contrasts (same replan policy, idle posture and seeds):
                     allocator/shaping changes vs information changes.
+fig_taes_bound      share of the exact MILP upper bound achieved on WPS_attn_det.
 fig_taes_sweep      on-time vs sensing radius and vs team cueing delay, per info model and
                     replan policy (needs sweep_grid.csv).
 """
@@ -147,6 +148,46 @@ def sweep(data, idle="rtb"):
     return fig
 
 
+def gap_to_bound(det_grid, det_oracle, case="WPS_attn_det"):
+    """Share of the per-seed MILP upper bound achieved (mean of n_on_time / bound)."""
+    bound = {s: float(r["milp_bound"]) for s, r in det_oracle.get((case, "Oracle-MILPReplay|A|rtb"), {}).items()}
+    if not bound:
+        return None
+    entries = [
+        ("Local, 20-step", det_grid, "Local-Hungarian|S20+E|rtb", "Local"),
+        ("Local, 20-step+disc., patrol", det_grid, "Local-Hungarian|S20+E+D|patrol", "Local"),
+        ("Team, 20-step+disc., patrol", det_grid, "Team-Hungarian|S20+E+D|patrol", "Team"),
+        ("Global, every step", det_grid, "Global-Hungarian|A|rtb", "Global"),
+        ("Global, 20-step, patrol", det_grid, "Global-Hungarian|S20+E|patrol", "Global"),
+        ("Global + deadline mask, every step", det_oracle, "Global-Hungarian-Feas|A|rtb", "Global"),
+        ("Clairvoyant heuristic", det_oracle, "Oracle-Clairvoyant|A|rtb", None),
+        ("MILP routes replayed", det_oracle, "Oracle-MILPReplay|A|rtb", None),
+    ]
+    rows = []
+    for lab, src, key, info in entries:
+        by = src.get((case, key))
+        if not by:
+            continue
+        fr = np.array([float(by[k]["n_on_time"]) / bound[k] for k in by if k in bound and bound[k] > 0])
+        m, lo, hi = paired_boot(fr)
+        rows.append((lab, m, lo, hi, info))
+    fig, ax = plt.subplots(figsize=(3.5, 2.4))
+    y = np.arange(len(rows))[::-1]
+    for yi, (lab, m, lo, hi, info) in zip(y, rows):
+        col = C.get(info, INK) if info else INK
+        ax.barh(yi, m, height=0.6, color=col, alpha=0.9 if info else 0.75)
+        ax.plot([lo, hi], [yi, yi], color=INK, lw=1)
+        ax.annotate(f"{100 * m:.0f}%", (hi, yi), xytext=(3, -2.5), textcoords="offset points", fontsize=6.5, color=INK2)
+    ax.axvline(1.0, color=INK2, lw=0.8, ls="--")
+    ax.set_yticks(y)
+    ax.set_yticklabels([r[0] for r in rows])
+    ax.set_xlim(0, 1.12)
+    ax.set_xlabel("Share of MILP upper bound achieved")
+    ax.grid(axis="y", visible=False)
+    fig.tight_layout()
+    return fig
+
+
 def main():
     os.makedirs(FIG, exist_ok=True)
     grid = load(os.path.join(RES, "attn_grid.csv"))
@@ -154,6 +195,13 @@ def main():
         fig.savefig(os.path.join(FIG, name + ".pdf"), bbox_inches="tight")
         fig.savefig(os.path.join(FIG, name + ".png"), dpi=200, bbox_inches="tight")
         print("wrote", name)
+    dg, do = os.path.join(RES, "det_grid.csv"), os.path.join(RES, "det_oracle.csv")
+    if os.path.exists(dg) and os.path.exists(do):
+        fig = gap_to_bound(load(dg), load(do))
+        if fig is not None:
+            fig.savefig(os.path.join(FIG, "fig_taes_bound.pdf"), bbox_inches="tight")
+            fig.savefig(os.path.join(FIG, "fig_taes_bound.png"), dpi=200, bbox_inches="tight")
+            print("wrote fig_taes_bound")
     sp = os.path.join(RES, "sweep_grid.csv")
     if os.path.exists(sp):
         fig = sweep(load(sp))

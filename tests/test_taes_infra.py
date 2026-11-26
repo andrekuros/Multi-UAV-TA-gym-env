@@ -60,3 +60,30 @@ def test_common_random_numbers(monkeypatch):
             monkeypatch.setattr(D.MultiUAVEnv, "_tag", f"{method}-{seed}", raising=False)
             run_episode("WPS_attn", method, "S20+E", "rtb", seed, crn=True)
         assert spawns[f"Local-Hungarian-{seed}"] == spawns[f"Global-Hungarian-{seed}"]
+
+
+# Per-seed S_WPS of the ORIGINAL code (commit 7fb10c3, experiments/wps_eval.run_wps_episode).
+LEGACY = {
+    ("Local-Hungarian", "S20+E"): [-486.1061, -318.1038, -438.1136, -642.1015, -360.1024],
+    ("Global-Hungarian", "S20+E"): [-150.1497, -108.1607, -150.13, -474.1181, -66.1161],
+    ("Local-UrgencyPair", "P15+E"): [-612.104, -354.0991, -360.1139, -558.118, -276.0972],
+}
+
+
+def test_legacy_reproduction_exact():
+    for (method, replan), ref in LEGACY.items():
+        got = [round(run_episode("WPS_attn", method, replan, "rtb", s, crn=False, preserve=False)["S_WPS"], 4)
+               for s in range(5)]
+        assert got == ref, (method, got)
+
+
+def test_milp_bound_dominates_replay():
+    from experiments.taes.run import make_env, record_script
+    from TaskAllocation.OptimizationBased.wps_bound import build_instance, solve_bound
+    for seed in range(3):
+        r = run_episode("WPS_attn_det", "Oracle-MILPReplay", "A", "rtb", seed)
+        assert r["n_on_time"] <= r["milp_bound"]
+        env = make_env("WPS_attn_det", "rtb", True)
+        env.reset(seed=seed)
+        b = solve_bound(build_instance(env, record_script("WPS_attn_det", seed)))
+        assert b["bound"] == r["milp_bound"]
