@@ -7,4 +7,4 @@
     python -m mUAV_TA.viz animate  trace.json --views global,team --out episode.mp4
 """
 from .recorder import EpisodeRecorder, load_trace, record  # noqa: F401
-from .render import animate, draw_frame, known_set, snapshot_figure  # noqa: F401
+from .render import animate, draw_frame, draw_timeline, known_set, snapshot_figure  # noqa: F401

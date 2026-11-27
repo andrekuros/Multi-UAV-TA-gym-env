@@ -15,7 +15,8 @@ Schema (version 1)::
     {"version": 1, "meta": {...}, "area": [w, h], "bases": [[x, y], ...],
      "frames": [{"t": int, "replan": bool,
                  "agents": [{"name", "type", "x", "y", "alive", "target"}],
-                 "tasks":  [{"id", "type", "x", "y", "open", "t0", "deadline", "req"}],
+                 "tasks":  [{"id", "type", "x", "y", "open", "t0", "deadline", "req",
+                             "pursuing"}],
                  "known":  {agent_name: [task ids]} | null}],
      "outcomes": {task_id: {"t": int, "on_time": bool}}}
 """
@@ -55,6 +56,7 @@ class EpisodeRecorder:
         self.meta.setdefault("sense_radius", float(getattr(env, "sense_radius", 0.0) or 0.0))
         self.meta.setdefault("threat_delay", int(getattr(env, "threat_delay", 0) or 0))
         self.meta.setdefault("horizon", int(getattr(env, "max_time_steps", 0) or 0))
+        self.meta.setdefault("window", int(getattr(env, "window_length", 0) or 0))
         orig = env._wps_mark_window_outcome
         rec = self
 
@@ -89,7 +91,9 @@ class EpisodeRecorder:
             if not on_map and t.status != 2:
                 continue  # threats parked off-map before they spawn
             win = getattr(t, "task_window", None)
-            tasks.append({"id": int(t.id), "type": t.type, "x": round(x, 2), "y": round(y, 2),
+            th = getattr(t, "relative_threat", None) if t.type == "Int" else None
+            pursuing = getattr(getattr(th, "target_agent", None), "name", None)
+            tasks.append({"pursuing": pursuing,"id": int(t.id), "type": t.type, "x": round(x, 2), "y": round(y, 2),
                           "open": int(t.status) != 2 and on_map,
                           "t0": int(win[0]) if win else int(getattr(t, "created_at", 0) or 0),
                           "deadline": None if getattr(t, "hard_deadline", None) is None

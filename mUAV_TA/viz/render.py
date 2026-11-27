@@ -6,15 +6,14 @@ A *view* selects whose information is drawn:
 * ``"team"``            fused team picture: union of the UAVs' known-task sets;
 * ``"local:<name>"``    one UAV's own picture (its known-task set).
 
-Tasks outside the view's picture are drawn hollow and dashed, so a reader sees what
-the planner of that view cannot. UAV positions are always drawn (own-force tracking is
-assumed in every model, as in the simulator).
+Tracks absent from the view's picture are drawn with a dashed, unfilled frame, so a reader
+sees what the planner of that view cannot. Own-force positions are drawn in every view.
 
-Encoding (shape is the primary channel, colour the secondary):
-  UAVs blue (fighter ▲, reconnaissance ●); intercepts / threats red ▼;
-  static pop-ups aqua (reconnaissance ◆, attack ■); threat entry sectors grey ⌂;
-  thin line = current assignment; faint line = last few steps of track;
-  recently closed tasks carry ✓ (on time) or ✗ (missed).
+Symbology follows APP-6 / MIL-STD-2525 frame conventions (see ``symbols.py``):
+friendly air = UAVs (F fighter, R reconnaissance); hostile air = threats (intercept tasks);
+hostile ground = attack pop-ups; unknown ground = reconnaissance pop-ups; friendly ground = base.
+A ring around a windowed task is a clock: the dark arc is the share of its window left.
+A short arrow from a threat points at the UAV it is pursuing.
 """
 from __future__ import annotations
 
@@ -24,35 +23,40 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.lines import Line2D  # noqa: E402
-from matplotlib.patches import Circle, Rectangle  # noqa: E402
+import matplotlib.lines  # noqa: E402,F401
+import matplotlib.ticker  # noqa: E402,F401
+import numpy as np  # noqa: E402
+from matplotlib.patches import Circle, FancyArrowPatch, Rectangle  # noqa: E402
 
-# Palette validated (dataviz validator, all-pairs, light surface): CVD dE >= 10.2,
-# normal-vision dE >= 23. Aqua sits below 3:1 on white, so every mark gets a dark edge.
-C_UAV = "#257de0"
-C_THREAT = "#ec4647"
-C_POPUP = "#00b894"
+from .symbols import ABSENT, FRAME, draw_symbol, window_ring  # noqa: E402
+
+import logging  # noqa: E402
+
+logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)  # font fallbacks are expected
+
 INK = "#191919"
 INK2 = "#666666"
-GRID = "#d9d9d9"
-SENSE = "#257de0"
+GRID = "#e3e3e3"
+SENSE = "#3a8fd6"
+TRACK = "#3a8fd6"
+ARROW = "#b42828"
 
 FIGHTERS = ("F1", "F2")
-TASK_MARK = {"Int": "v", "Rec": "D", "Att": "s", "Det": "^"}
-TASK_COLOR = {"Int": C_THREAT, "Rec": C_POPUP, "Att": C_POPUP}
+TASK_KIND = {"Int": "hostile_air", "Att": "hostile_ground", "Rec": "unknown_ground"}
 TRAIL = 10          # steps of track drawn behind each UAV
-RECENT = 12         # steps a closed task keeps its outcome glyph
+RECENT = 10         # steps a closed task keeps its outcome glyph
+PURSUIT_LEN = 60.0  # data units of the pursuit arrow
 
 STYLE = {
-    "font.family": "serif",
-    "font.serif": ["Times New Roman", "Times", "TeX Gyre Termes", "Liberation Serif",
-                   "Nimbus Roman", "DejaVu Serif"],
+    # explicit names (not the generic "serif"), so text keeps its font when saved later
+    "font.family": ["Times New Roman", "Times", "TeX Gyre Termes", "Liberation Serif",
+                    "Nimbus Roman", "DejaVu Serif"],
     "font.size": 7, "axes.titlesize": 7.5, "legend.fontsize": 6.5,
     "pdf.fonttype": 42, "ps.fonttype": 42, "savefig.dpi": 300,
 }
 
 
-# -- helpers --------------------------------------------------------------------------------
+# -- data helpers ---------------------------------------------------------------------------
 def _frame_at(trace: Dict[str, Any], t: int) -> int:
     for i, f in enumerate(trace["frames"]):
         if f["t"] >= t:
@@ -75,137 +79,23 @@ def known_set(frame: Dict[str, Any], view: str) -> Optional[Set[int]]:
     raise ValueError(f"unknown view {view!r}")
 
 
-def view_title(view: str) -> str:
-    if view == "global":
-        return "Global picture (ground truth)"
-    if view == "team":
-        return "Team picture (union of UAV pictures)"
-    name = view.split(":", 1)[1]
-    kind = "fighter" if name.startswith("F") else "recon. UAV"
-    return f"Local picture of one {kind} (circled)"
-
-
 def view_counts(trace: Dict[str, Any], i: int, view: str):
     f = trace["frames"][i]
     open_ids = {t["id"] for t in f["tasks"] if t["open"] and t["type"] != "Det"}
     k = known_set(f, view)
-    n_known = len(open_ids) if k is None else len(open_ids & k)
-    return n_known, len(open_ids)
+    return (len(open_ids) if k is None else len(open_ids & k)), len(open_ids)
 
 
-# -- drawing --------------------------------------------------------------------------------
-def draw_frame(ax, trace: Dict[str, Any], i: int, view: str = "global", *,
-               show_sensing: Optional[bool] = None, show_labels: bool = False,
-               title: Optional[str] = None, clock: bool = True) -> None:
-    frames = trace["frames"]
-    f = frames[i]
-    w, h = trace["area"]
-    R = float(trace.get("meta", {}).get("sense_radius", 0.0) or 0.0)
-    k = known_set(f, view)
-    focal = view.split(":", 1)[1] if view.startswith("local:") else None
-    if show_sensing is None:
-        show_sensing = view != "global" and R > 0
+def _uav_label(name: str) -> str:
+    return "F" if name.startswith("F") else "R"
 
-    ax.set_xlim(-8, w + 8)
-    ax.set_ylim(-8, h + 8)
-    ax.set_aspect("equal")
-    ax.set_xticks([])
-    ax.set_yticks([])
-    for s in ax.spines.values():
-        s.set_visible(False)
-    ax.add_patch(Rectangle((0, 0), w, h, fill=False, lw=0.6, ec=INK2, zorder=0))
-    for gx in range(200, int(w), 200):
-        ax.plot([gx, gx], [0, h], lw=0.3, color=GRID, zorder=0)
-    for gy in range(200, int(h), 200):
-        ax.plot([0, w], [gy, gy], lw=0.3, color=GRID, zorder=0)
-    ax.plot([w / 2, w / 2], [0, h], lw=0.6, ls=(0, (4, 3)), color=INK2, zorder=0)
 
-    agents = {a["name"]: a for a in f["agents"]}
-    tasks = {t["id"]: t for t in f["tasks"]}
-
-    # sensing footprints
-    if show_sensing:
-        for a in f["agents"]:
-            if not a["alive"] or (focal is not None and a["name"] != focal):
-                continue
-            ax.add_patch(Circle((a["x"], a["y"]), R, fc=SENSE, ec="none",
-                                alpha=0.10 if focal is None else 0.16, zorder=1))
-            if focal is not None:
-                ax.add_patch(Circle((a["x"], a["y"]), R, fill=False, ec=SENSE, lw=0.6,
-                                    ls=(0, (2, 2)), zorder=1))
-
-    # tracks
-    lo = max(0, i - TRAIL)
-    for name, a in agents.items():
-        xs = [fr["agents"][j]["x"] for fr in frames[lo:i + 1]
-              for j in [_idx(fr, name)] if j is not None]
-        ys = [fr["agents"][j]["y"] for fr in frames[lo:i + 1]
-              for j in [_idx(fr, name)] if j is not None]
-        if len(xs) > 1:
-            ax.plot(xs, ys, lw=0.5, color=C_UAV if a["alive"] else INK2, alpha=0.35,
-                    solid_capstyle="round", zorder=2)
-
-    # assignment lines
-    for a in f["agents"]:
-        tgt = tasks.get(a["target"])
-        if a["alive"] and tgt is not None and tgt["open"]:
-            ax.plot([a["x"], tgt["x"]], [a["y"], tgt["y"]], lw=0.45, color=INK, alpha=0.55,
-                    zorder=3)
-
-    # tasks
-    for t in f["tasks"]:
-        if t["type"] == "Det":
-            ax.scatter([t["x"]], [t["y"]], marker="^", s=16, fc="white", ec=INK2, lw=0.6,
-                       zorder=3)
-            continue
-        if not t["open"]:
-            continue
-        known = k is None or t["id"] in k
-        col = TASK_COLOR.get(t["type"], INK2)
-        size = 20 if t["type"] == "Int" else 15
-        if known:
-            ax.scatter([t["x"]], [t["y"]], marker=TASK_MARK.get(t["type"], "o"), s=size,
-                       fc=col, ec=INK, lw=0.5, zorder=5)
-        else:
-            ax.scatter([t["x"]], [t["y"]], marker=TASK_MARK.get(t["type"], "o"), s=size,
-                       fc="white", ec="#9c9c9c", lw=0.6, zorder=4)
-
-    # outcomes of recently closed windowed tasks (ground-truth annotation in every view)
-    last_pos = _last_positions(frames, i)
-    for tid, o in trace.get("outcomes", {}).items():
-        if f["t"] - RECENT < o["t"] <= f["t"] and tid in last_pos:
-            x, y = last_pos[tid]
-            ax.text(x + 16, y + 16, "✓" if o["on_time"] else "✗", ha="center", va="center",
-                    fontsize=6.5, color=INK if o["on_time"] else INK2, zorder=6,
-                    fontfamily="DejaVu Sans")
-
-    # UAVs
-    for a in f["agents"]:
-        is_f = a["type"] in FIGHTERS
-        if not a["alive"]:
-            ax.scatter([a["x"]], [a["y"]], marker="x", s=12, color=INK2, lw=0.7, zorder=6)
-            continue
-        ax.scatter([a["x"]], [a["y"]], marker="^" if is_f else "o", s=22 if is_f else 17,
-                   fc=C_UAV, ec=INK, lw=0.5, zorder=7)
-        if a["name"] == focal:
-            ax.scatter([a["x"]], [a["y"]], marker="o", s=95, fc="none", ec=INK, lw=0.8,
-                       zorder=7)
-        if show_labels:
-            ax.annotate(a["name"].replace("_agent", "-"), (a["x"], a["y"]), xytext=(3, 3),
-                        textcoords="offset points", fontsize=5, color=INK2)
-
-    for b in trace.get("bases", []):
-        ax.scatter([b[0]], [b[1]], marker="s", s=22, fc="white", ec=INK, lw=0.7, zorder=6)
-
-    if title is None:
-        title = view_title(view)
-    if title:
-        nk, no = view_counts(trace, i, view)
-        ax.set_title(f"{title}\n{nk} of {no} open tasks known", loc="left", pad=2.5,
-                     color=INK, linespacing=1.15)
-    if clock:
-        ax.text(w - 6, h - 6, f"t = {f['t']}", ha="right", va="top", fontsize=6.5, color=INK,
-                bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85), zorder=8)
+def view_title(view: str) -> str:
+    if view == "global":
+        return "Ground truth"
+    if view == "team":
+        return "Team picture"
+    return "Local picture of the circled UAV"
 
 
 def _idx(frame, name):
@@ -224,46 +114,270 @@ def _last_positions(frames, i):
     return pos
 
 
-def legend_handles() -> List[Line2D]:
-    def m(marker, fc, label, ec=INK, ls="-", size=4.2):
-        return Line2D([], [], marker=marker, ls="none", mfc=fc, mec=ec, mew=0.5,
-                      ms=size, label=label)
-    return [
-        m("^", C_UAV, "Fighter UAV"), m("o", C_UAV, "Recon. UAV"),
-        m("v", C_THREAT, "Threat (intercept task)"), m("D", C_POPUP, "Recon. pop-up", size=3.6),
-        m("s", C_POPUP, "Attack pop-up"), m("D", "white", "Not in this picture", ec="#9c9c9c",
-                                            size=3.6),
-        m("^", "white", "Threat entry sector", ec=INK2, size=3.6),
-        m("x", INK2, "Lost UAV", ec=INK2), m("s", "white", "Base", size=3.8),
-        Line2D([], [], color=INK, lw=0.6, alpha=0.6, label="Assignment"),
-        Line2D([], [], color=C_UAV, lw=4, alpha=0.18, label="Sensing footprint"),
-        Line2D([], [], ls="none", marker="$✓$", color=INK, ms=4.5, label="Closed on time"),
-        Line2D([], [], ls="none", marker="$✗$", color=INK2, ms=4.5, label="Missed"),
+# -- map ------------------------------------------------------------------------------------
+def _map_furniture(ax, trace, frame):
+    w, h = trace["area"]
+    ax.set_xlim(-10, w + 10)
+    ax.set_ylim(-58, h + 10)
+    ax.set_aspect("equal")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for s in ax.spines.values():
+        s.set_visible(False)
+    ax.add_patch(Rectangle((0, 0), w, h, fc="#fbfbfb", ec=INK2, lw=0.6, zorder=0))
+    for gx in range(100, int(w), 100):
+        ax.plot([gx, gx], [0, h], lw=0.25, color=GRID, zorder=0.1)
+    for gy in range(100, int(h), 100):
+        ax.plot([0, w], [gy, gy], lw=0.25, color=GRID, zorder=0.1)
+    ax.plot([w / 2, w / 2], [0, h], lw=0.6, ls=(0, (5, 3)), color=INK2, zorder=0.2)
+    for x, txt in ((w * 0.19, "WEST FRONT"), (w * 0.75, "EAST FRONT")):
+        ax.text(x, h - 14, txt, ha="center", va="top", fontsize=5.4, color=INK2,
+                fontweight="bold", zorder=0.3)
+    # threat axes: entry sectors of the threat groups (persistent Det markers)
+    for t in frame["tasks"]:
+        if t["type"] == "Det":
+            ax.add_patch(FancyArrowPatch((t["x"], -52), (t["x"], -6), arrowstyle="-|>",
+                                         mutation_scale=6, lw=0.8, color=ARROW, zorder=0.4,
+                                         clip_on=False))
+    ax.text(4, -30, "threat axes", ha="left", va="center", fontsize=5.2, color=ARROW,
+            style="italic")
+    # scale bar
+    x0, y0 = w - 230, -30
+    ax.plot([x0, x0 + 200], [y0, y0], color=INK, lw=1.2, solid_capstyle="butt")
+    for xx in (x0, x0 + 100, x0 + 200):
+        ax.plot([xx, xx], [y0 - 6, y0 + 6], color=INK, lw=0.6)
+    ax.text(x0 + 100, y0 - 9, "200 units  (5 F1 steps)", ha="center", va="top", fontsize=5.2,
+            color=INK)
+
+
+def draw_frame(ax, trace: Dict[str, Any], i: int, view: str = "global", *,
+               title: Optional[str] = None, clock: bool = True,
+               counts: bool = True) -> None:
+    frames = trace["frames"]
+    f = frames[i]
+    now = f["t"]
+    W = int(trace.get("meta", {}).get("window", 0) or 0)
+    R = float(trace.get("meta", {}).get("sense_radius", 0.0) or 0.0)
+    k = known_set(f, view)
+    focal = view.split(":", 1)[1] if view.startswith("local:") else None
+    _map_furniture(ax, trace, f)
+    agents = {a["name"]: a for a in f["agents"]}
+    tasks = {t["id"]: t for t in f["tasks"]}
+
+    # sensing footprints (what feeds the picture)
+    if view != "global" and R > 0:
+        for a in f["agents"]:
+            if a["alive"] and (focal is None or a["name"] == focal):
+                ax.add_patch(Circle((a["x"], a["y"]), R, fc=SENSE, ec="none",
+                                    alpha=0.09 if focal is None else 0.13, zorder=1))
+                if focal is not None:
+                    ax.add_patch(Circle((a["x"], a["y"]), R, fill=False, ec=SENSE, lw=0.6,
+                                        ls=(0, (2, 2)), zorder=1))
+
+    # tracks
+    lo = max(0, i - TRAIL)
+    for name, a in agents.items():
+        pts = [(fr["agents"][j]["x"], fr["agents"][j]["y"]) for fr in frames[lo:i + 1]
+               for j in [_idx(fr, name)] if j is not None]
+        if len(pts) > 1:
+            xs, ys = zip(*pts)
+            ax.plot(xs, ys, lw=0.7, color=TRACK if a["alive"] else ABSENT, alpha=0.45,
+                    solid_capstyle="round", zorder=2)
+
+    # assignments
+    for a in f["agents"]:
+        tgt = tasks.get(a["target"])
+        if a["alive"] and tgt is not None and tgt["open"]:
+            ax.plot([a["x"], tgt["x"]], [a["y"], tgt["y"]], lw=0.5, color=INK, alpha=0.6,
+                    zorder=3)
+
+    # tasks, window clocks, pursuit arrows
+    for t in f["tasks"]:
+        if t["type"] not in TASK_KIND or not t["open"]:
+            continue
+        absent = k is not None and t["id"] not in k
+        if t["type"] == "Int" and t.get("pursuing") in agents:
+            tg = agents[t["pursuing"]]
+            d = np.array([tg["x"] - t["x"], tg["y"] - t["y"]])
+            n = float(np.linalg.norm(d))
+            if n > 1e-6:
+                end = np.array([t["x"], t["y"]]) + d / n * min(PURSUIT_LEN, n)
+                ax.add_patch(FancyArrowPatch((t["x"], t["y"]), tuple(end), arrowstyle="-|>",
+                                             mutation_scale=5, lw=0.6, shrinkA=6, shrinkB=0,
+                                             color=ABSENT if absent else ARROW, zorder=4))
+        if t.get("deadline") is not None and W > 0:
+            window_ring(ax, t["x"], t["y"], (t["deadline"] - now) / W,
+                        color=ABSENT if absent else FRAME)
+        draw_symbol(ax, t["x"], t["y"], TASK_KIND[t["type"]], absent=absent, s=0.048)
+
+    # outcomes of recently closed windowed tasks (ground truth in every view)
+    last = _last_positions(frames, i)
+    for tid, o in trace.get("outcomes", {}).items():
+        if now - RECENT < o["t"] <= now and tid in last:
+            x, y = last[tid]
+            ax.text(x, y, "✓" if o["on_time"] else "✗", ha="center", va="center",
+                    fontsize=7, color=INK if o["on_time"] else INK2, zorder=6,
+                    fontfamily="DejaVu Sans")
+
+    # base and UAVs
+    for b in trace.get("bases", []):
+        draw_symbol(ax, b[0], b[1], "friend_ground", label="B", s=0.042)
+    for a in f["agents"]:
+        draw_symbol(ax, a["x"], a["y"], "friend_air", label=_uav_label(a["name"]),
+                    destroyed=not a["alive"], s=0.05, z=7,
+                    fill=None if a["alive"] else "#d6d6d6")
+        if a["name"] == focal:
+            ax.add_patch(Circle((0, 0), 0.10, transform=ax.figure.dpi_scale_trans +
+                                matplotlib.transforms.ScaledTranslation(a["x"], a["y"],
+                                                                        ax.transData),
+                                fill=False, ec=INK, lw=0.9, zorder=8))
+
+    w, h = trace["area"]
+    if title is None:
+        title = view_title(view)
+    if counts:
+        nk, no = view_counts(trace, i, view)
+        title = f"{title}: {no} open tasks" if k is None else \
+            f"{title}: {nk} of {no} open tasks known"
+    if title:
+        ax.set_title(title, loc="left", pad=2.5, color=INK)
+    if clock:
+        ax.set_title(f"t = {now}", loc="right", pad=2.5, color=INK2, fontsize=6.8)
+
+
+# -- timeline -------------------------------------------------------------------------------
+def draw_timeline(ax, trace: Dict[str, Any], views: Sequence[str], t_mark: Optional[int] = None,
+                  title: Optional[str] = "Open tasks in each picture") -> None:
+    ts = [f["t"] for f in trace["frames"]]
+    styles = {"global": ("-", 1.1), "team": ((0, (4, 2)), 1.0)}
+    lab = {"global": "ground truth", "team": "team picture"}
+    handles = []
+    for v in views:
+        ys = [view_counts(trace, i, v)[0] for i in range(len(ts))]
+        ls, lw = styles.get(v, ((0, (1, 1.4)), 1.1))
+        ax.plot(ts, ys, color=INK, ls=ls, lw=lw, zorder=3)
+        handles.append(matplotlib.lines.Line2D([], [], color=INK, ls=ls, lw=lw,
+                                               label=lab.get(v, "circled UAV")))
+        if v.startswith("local:"):
+            nm = v.split(":", 1)[1]
+            dead = next((f["t"] for f in trace["frames"]
+                         for a in f["agents"] if a["name"] == nm and not a["alive"]), None)
+            if dead is not None:
+                y = ys[_frame_at(trace, dead)]
+                ax.plot([dead], [y], marker="x", color=INK, ms=4, mew=0.8, zorder=4)
+                ax.annotate("circled UAV lost", (dead, y), xytext=(-5, 5), ha="right",
+                            textcoords="offset points", fontsize=5.4, color=INK2,
+                            bbox=dict(fc="white", ec="none", pad=0.2))
+    reps = [f["t"] for f in trace["frames"] if f.get("replan")]
+    ymax = ax.get_ylim()[1]
+    ax.set_ylim(-0.9, ymax * 1.05)
+    ax.vlines(reps, -0.9, -0.15, color=INK2, lw=0.5, zorder=2)
+    ax.text(1, -0.55, "replans", fontsize=5.2, color=INK2, va="center", ha="left",
+            bbox=dict(fc="white", ec="none", pad=0.3))
+    if t_mark is not None:
+        ax.axvline(t_mark, color=INK2, lw=0.6, ls=(0, (2, 2)), zorder=1)
+        ax.text(t_mark + 1.5, ax.get_ylim()[1] * 0.97, f"t = {t_mark}", fontsize=5.6,
+                color=INK2, va="top")
+    ax.set_xlim(0, ts[-1])
+    ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
+    ax.legend(handles=handles, loc="upper right", frameon=False, fontsize=6,
+              handlelength=2.6, borderaxespad=0.2)
+    ax.set_xlabel("Time step", labelpad=1)
+    ax.set_ylabel("Open tasks known", labelpad=1)
+    ax.spines[["top", "right"]].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_linewidth(0.5)
+        ax.spines[s].set_color(INK2)
+    ax.tick_params(width=0.5, length=2, color=INK2, labelsize=6, pad=1.5)
+    ax.grid(axis="y", lw=0.3, color=GRID)
+    if title:
+        ax.set_title(title, loc="left", pad=2.5, color=INK)
+
+
+# -- legend ---------------------------------------------------------------------------------
+def draw_legend(ax) -> None:
+    """Legend as a 5-column grid grouped by meaning (own force, threats, pop-ups, outcomes)."""
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+
+    def sym(kind, **kw):
+        s_ = kw.pop("s", 0.046)
+        return lambda x, y: draw_symbol(ax, x, y, kind, s=s_, **kw)
+
+    def clock(x, y):
+        window_ring(ax, x, y, 0.6)
+        draw_symbol(ax, x, y, "hostile_ground", s=0.046)
+
+    def arrow(x, y):
+        ax.add_patch(FancyArrowPatch((x - 0.014, y), (x + 0.01, y), arrowstyle="-|>",
+                                     mutation_scale=5, lw=0.6, color=ARROW))
+
+    def line(x, y):
+        ax.plot([x - 0.014, x + 0.01], [y, y], color=INK, lw=0.5, alpha=0.6)
+
+    def patch(x, y):
+        ax.add_patch(Rectangle((x - 0.014, y - 0.09), 0.024, 0.18, fc=SENSE, alpha=0.13,
+                               ec="none"))
+
+    def glyph(ch, col):
+        return lambda x, y: ax.text(x, y, ch, ha="center", va="center", fontsize=7,
+                                    color=col, fontfamily="DejaVu Sans")
+
+    cols = [
+        [(sym("friend_air", label="F"), "Fighter UAV"), (sym("friend_air", label="R"),
+                                                          "Reconnaissance UAV"),
+         (sym("friend_air", label="R", destroyed=True, fill="#d6d6d6"), "Lost UAV")],
+        [(sym("friend_ground", label="B", s=0.04), "Base"), (line, "Assignment"),
+         (patch, "Sensing footprint")],
+        [(sym("hostile_air"), "Threat (intercept task)"), (arrow, "Threat pursuit"),
+         (clock, "Window clock (arc: time left)")],
+        [(sym("hostile_ground"), "Attack pop-up"), (sym("unknown_ground"), "Recon. pop-up"),
+         (sym("unknown_ground", absent=True), "Absent from this picture")],
+        [(glyph("\u2713", INK), "Closed on time"), (glyph("\u2717", INK2), "Missed window")],
     ]
+    for c, items in enumerate(cols):
+        for r, (draw, txt) in enumerate(items):
+            x, y = 0.012 + c * 0.2, 0.84 - r * 0.34
+            draw(x, y)
+            ax.text(x + 0.02, y, txt, va="center", fontsize=6.3, color=INK)
 
 
 # -- figures --------------------------------------------------------------------------------
 def snapshot_figure(trace: Dict[str, Any], t: int, views: Sequence[str],
                     out: Optional[str] = None, *, width_in: float = 7.16,
-                    panel_letters: bool = True, legend: bool = True):
-    """Side-by-side views of the same instant (IEEE double-column width by default)."""
+                    timeline: bool = True, panel_letters: bool = True):
+    """Views of one instant. With ``timeline`` and three views: a 2x2 layout whose fourth
+    panel tracks the size of each picture over the episode (IEEE double-column width)."""
     with plt.rc_context(STYLE):
-        n = len(views)
         w, h = trace["area"]
-        ph = width_in / n * h / w
-        fig, axes = plt.subplots(1, n, figsize=(width_in, ph + (0.62 if legend else 0.2)))
-        axes = [axes] if n == 1 else list(axes)
         i = _frame_at(trace, t)
-        for j, (ax, v) in enumerate(zip(axes, views)):
+        n = len(views)
+        cols = 2 if (timeline or n > 3) else n
+        panels = n + (1 if timeline else 0)
+        rows = int(np.ceil(panels / cols))
+        pw = width_in / cols
+        ph = pw * (h + 68) / (w + 20)
+        fig = plt.figure(figsize=(width_in, rows * (ph + 0.22) + 0.52))
+        gs = fig.add_gridspec(rows + 1, cols, height_ratios=[ph + 0.22] * rows + [0.52],
+                              hspace=0.12, wspace=0.08, left=0.01, right=0.99, top=0.985,
+                              bottom=0.0)
+        letter = iter("abcdefgh")
+        for j, v in enumerate(views):
+            ax = fig.add_subplot(gs[j // cols, j % cols])
             ttl = view_title(v)
-            if panel_letters:
-                ttl = f"({chr(97 + j)}) {ttl}"
-            draw_frame(ax, trace, i, v, title=ttl, clock=(j == n - 1))
-        if legend:
-            fig.legend(handles=legend_handles(), loc="lower center", ncol=7, frameon=False,
-                       handletextpad=0.3, columnspacing=1.0, borderaxespad=0.1)
-        fig.subplots_adjust(left=0.005, right=0.995, top=1 - 0.30 / (ph + 0.62),
-                            bottom=(0.46 / (ph + 0.62)) if legend else 0.02, wspace=0.03)
+            draw_frame(ax, trace, i, v, title=f"({next(letter)}) {ttl}" if panel_letters
+                       else ttl)
+        if timeline:
+            j = n
+            ax = fig.add_subplot(gs[j // cols, j % cols])
+            pos = ax.get_position()
+            ax.set_position([pos.x0 + 0.06, pos.y0 + 0.045, pos.width - 0.075,
+                             pos.height - 0.07])
+            draw_timeline(ax, trace, views, t_mark=t,
+                          title=f"({next(letter)}) Open tasks known in each picture"
+                          if panel_letters else None)
+        draw_legend(fig.add_subplot(gs[rows, :]))
         if out:
             fig.savefig(out, bbox_inches="tight", pad_inches=0.02)
         return fig
@@ -272,32 +386,35 @@ def snapshot_figure(trace: Dict[str, Any], t: int, views: Sequence[str],
 def animate(trace: Dict[str, Any], out: str, views: Sequence[str] = ("team",), *,
             fps: int = 8, width_in: float = 7.16, dpi: int = 160,
             t_range: Optional[Iterable[int]] = None) -> str:
-    """Write an MP4 (ffmpeg) or GIF (pillow) of the episode under the given views."""
+    """Write an MP4 (ffmpeg) or GIF (pillow) of the episode: map views plus the timeline."""
     from matplotlib.animation import FFMpegWriter, FuncAnimation, PillowWriter
     with plt.rc_context(STYLE):
-        n = len(views)
-        w, h = trace["area"]
-        ph = width_in / n * h / w
-        fig, axes = plt.subplots(1, n, figsize=(width_in, ph + 0.62))
-        axes = [axes] if n == 1 else list(axes)
         idx = list(range(len(trace["frames"]))) if t_range is None else \
             [_frame_at(trace, t) for t in t_range]
-        fig.legend(handles=legend_handles(), loc="lower center", ncol=7, frameon=False,
-                   handletextpad=0.3, columnspacing=1.0)
-        fig.subplots_adjust(left=0.005, right=0.995, top=1 - 0.30 / (ph + 0.62),
-                            bottom=0.46 / (ph + 0.62), wspace=0.03)
+        fig = snapshot_figure(trace, trace["frames"][idx[0]]["t"], views, None,
+                              width_in=width_in)
+        axes = fig.axes
+        n = len(views)
 
-        def upd(k):
-            for j, (ax, v) in enumerate(zip(axes, views)):
-                ax.clear()
-                draw_frame(ax, trace, idx[k], v, clock=(j == n - 1))
+        def upd(kk):
+            i = idx[kk]
+            t = trace["frames"][i]["t"]
+            for j, v in enumerate(views):
+                axes[j].clear()
+                draw_frame(axes[j], trace, i, v, title=f"({'abcdefgh'[j]}) {view_title(v)}")
+            if len(axes) > n + 1:
+                pos = axes[n].get_position()
+                axes[n].clear()
+                axes[n].set_position(pos)
+                draw_timeline(axes[n], trace, views, t_mark=t,
+                              title=f"({'abcdefgh'[n]}) Open tasks known in each picture")
             return axes
 
         anim = FuncAnimation(fig, upd, frames=len(idx), blit=False)
         if out.endswith(".gif"):
             anim.save(out, writer=PillowWriter(fps=fps), dpi=dpi)
         else:
-            anim.save(out, writer=FFMpegWriter(fps=fps, bitrate=2400,
+            anim.save(out, writer=FFMpegWriter(fps=fps, bitrate=3000,
                                                extra_args=["-pix_fmt", "yuv420p"]), dpi=dpi)
         plt.close(fig)
     return out

@@ -160,11 +160,12 @@ A second scenario (\emph{hard}) has 8 UAVs, $R{=}120$, and $W{=}25$; a third (\e
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig_taes_snapshot.pdf}
-\caption{One instant ($t{=}60$) of a multi-front test episode (seed 1; team picture, Hungarian matching, 20-step + discovery replanning, patrol) drawn under the three information models.
+\caption{One instant ($t{=}60$) of a multi-front test episode (seed 1; team picture, Hungarian matching, 20-step + discovery replanning, patrol), drawn in APP-6-style symbology under the three information models.
 (a)~Ground truth.
-(b)~Team picture, the union of the UAVs' known-task sets: of 18 open tasks, 8 are missing, seven of them threats of the burst that has just entered at the lower edge, which no UAV has yet come within sensing range of (this scenario broadcasts no cue).
+(b)~Team picture, the union of the UAVs' known-task sets: of 18 open tasks, 8 are missing, seven of them threats of the burst that has just entered along the threat axes, which no UAV has yet come within sensing range of (this scenario broadcasts no cue).
 (c)~Picture of the circled reconnaissance UAV alone ($\Kat$): 3 tasks.
-Hollow markers are open tasks absent from that picture; the dashed line separates the two fronts; dark lines are current assignments and faint lines the last 10 steps of each track.}
+(d)~Open tasks known in each picture over the episode, with replanning instants; discovery triggers cluster after each burst.
+Dashed frames are tasks absent from that picture; the ring around a windowed task shows the share of its window left; red arrows point from each threat toward the UAV it pursues.}
 \label{fig:snapshot}
 \end{figure*}
 
