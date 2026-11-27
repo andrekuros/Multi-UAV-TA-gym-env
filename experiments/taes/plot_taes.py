@@ -188,8 +188,51 @@ def gap_to_bound(det_grid, det_oracle, case="WPS_attn_det"):
     return fig
 
 
+def framework():
+    """Single-column schematic of the evaluation pipeline and the bound branch."""
+    from matplotlib.patches import FancyBboxPatch
+    fig, ax = plt.subplots(figsize=(3.5, 3.1))
+    ax.set_xlim(0, 10.7)
+    ax.set_ylim(0, 9.4)
+    ax.axis("off")
+
+    def box(x, y, w, h, title, sub, fc="#f4f4f4", ec=INK):
+        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.15",
+                                    fc=fc, ec=ec, lw=0.8))
+        ax.text(x + w / 2, y + h * 0.66, title, ha="center", va="center", fontsize=6.6, color=INK, weight="bold")
+        ax.text(x + w / 2, y + h * 0.28, sub, ha="center", va="center", fontsize=5.6, color=INK2)
+
+    def arrow(x0, y0, x1, y1):
+        ax.annotate("", xy=(x1, y1), xytext=(x0, y0), arrowprops=dict(arrowstyle="-|>", lw=0.8, color=INK))
+
+    box(0.2, 7.7, 4.4, 1.4, "Scenario + seed", "fleet, fronts, windows,\nattrition (CRN streams)")
+    box(5.4, 7.7, 4.4, 1.4, "Simulator", "kinematics, service,\nthreat pursuit, spawn log")
+    box(0.2, 5.5, 4.4, 1.5, "Information model", "Local $\\mathcal{K}_{a,t}$ / Team / Global\n(sense radius, cue delay)", fc="#e8f1fc")
+    box(5.4, 5.5, 4.4, 1.5, "Replanning policy", "periodic / since-last /\nevent / discovery / every step", fc="#fde9df")
+    box(0.2, 3.3, 4.4, 1.5, "Allocator", "Hungarian, CBBA, PI,\nshaping, deadline mask")
+    box(5.4, 3.3, 4.4, 1.5, "Idle posture", "return to base / patrol;\nclairvoyant pre-positioning")
+    box(0.2, 0.3, 4.4, 2.2, "Outcome", "on-time completions,\nmisses, replans,\nreassignments (CSV)", fc="#e3f6f1")
+    box(5.4, 0.3, 4.4, 2.2, "Exact MILP bound", "static-pop-up variant;\nrelaxed orienteering w/\ntime windows; route replay", fc="#ececec")
+    arrow(4.6, 8.4, 5.4, 8.4)
+    arrow(7.6, 7.7, 7.6, 7.0)
+    arrow(5.4, 6.25, 4.6, 6.25)
+    arrow(2.4, 5.5, 2.4, 4.8)
+    arrow(5.4, 4.05, 4.6, 4.05)
+    arrow(2.4, 3.3, 2.4, 2.5)
+    ax.plot([9.8, 10.2, 10.2], [8.4, 8.4, 1.4], color=INK, lw=0.8)
+    arrow(10.2, 1.4, 9.8, 1.4)
+    arrow(5.4, 1.4, 4.6, 1.4)
+    ax.text(10.3, 5.0, "spawn script", fontsize=5.4, color=INK2, rotation=90, va="center", ha="left")
+    fig.tight_layout(pad=0.1)
+    return fig
+
+
 def main():
     os.makedirs(FIG, exist_ok=True)
+    fw = framework()
+    fw.savefig(os.path.join(FIG, "fig_taes_framework.pdf"), bbox_inches="tight")
+    fw.savefig(os.path.join(FIG, "fig_taes_framework.png"), dpi=220, bbox_inches="tight")
+    print("wrote fig_taes_framework")
     grid = load(os.path.join(RES, "attn_grid.csv"))
     for name, fig in (("fig_taes_pareto", pareto(grid)), ("fig_taes_contrasts", contrasts(grid))):
         fig.savefig(os.path.join(FIG, name + ".pdf"), bbox_inches="tight")
