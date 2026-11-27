@@ -87,3 +87,14 @@ def test_milp_bound_dominates_replay():
         env.reset(seed=seed)
         b = solve_bound(build_instance(env, record_script("WPS_attn_det", seed)))
         assert b["bound"] == r["milp_bound"]
+
+
+def test_rolling_milp_below_bound():
+    from experiments.taes.run import make_env, record_script
+    from TaskAllocation.OptimizationBased.wps_bound import build_instance, solve_bound
+    for seed in range(3):
+        r = run_episode("WPS_attn_det", "Global-RollingMILP", "S20+E+D", "patrol", seed)
+        env = make_env("WPS_attn_det", "patrol", True)
+        env.reset(seed=seed)
+        b = solve_bound(build_instance(env, record_script("WPS_attn_det", seed)))
+        assert r["rh_solves"] > 0 and r["n_on_time"] <= b["bound"]

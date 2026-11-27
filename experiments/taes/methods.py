@@ -158,6 +158,106 @@ def build_route_replay(env, script, time_limit: float = 60.0) -> Callable:
     return plan
 
 
+# ---------------------------------------------------------------- rolling-horizon routing
+def build_rolling_milp(env, info: str, time_limit: float = 1.0, int_slack: int = 0) -> Callable:
+    """Online rolling-horizon routing (no knowledge of the future).
+
+    At each replanning instant: build the conservative orienteering MILP of
+    ``wps_bound.solve_bound`` over the windowed tasks that are open and visible under the
+    information model, from each UAV's current position (or, for a UAV in service, from the
+    task it is serving at the time it will finish); execute only the first leg of each route;
+    UAVs without a route are matched by Hungarian to the remaining tasks (static tasks
+    included) under the same visibility. Future pop-ups and failures are unknown.
+    """
+    from TaskAllocation.OptimizationBased.wps_bound import solve_bound
+
+    import os as _os
+    _os_int_need = int(_os.environ.get("RH_INT_NEED", "0"))
+    _early_int = float(_os.environ.get("RH_EARLY", "0.01"))  # chosen on validation seeds 5000-5029
+    hung = HungarianAllocator(replan_interval=10**9, max_coord=env.max_coord)
+    caps = env.sceneData.UavCapTable
+    tidx = env.sceneData.TaskIndex
+    stats = env.__dict__.setdefault("_rh_stats", {"solves": 0, "secs": 0.0, "max_secs": 0.0, "routed": 0})
+
+    def plan(env, events):
+        t = env.time_steps
+        tasks = _open_tasks(env)
+        live = env.get_live_agents()
+        vis = visibility(env, info)
+        windowed = [tk for tk in tasks if getattr(tk, "hard_deadline", None) is not None and tk.hard_deadline >= t]
+        committed = {}
+        agents = []
+        for k, a in enumerate(live):
+            cur = a.tasks[0] if a.tasks else None
+            if a.state == 2 and cur is not None and cur.id != 0 and a.task_start >= 0:
+                left = max(float(getattr(cur, "task_duration", 0.0) or 0.0) - (t - a.task_start), 0.0)
+                committed[a.name] = cur
+                agents.append({"name": a.name, "type": a.type, "v": float(a.max_speed),
+                               "pos": np.asarray(cur.position, dtype=float), "fail": None, "ready": t + left})
+            else:
+                agents.append({"name": a.name, "type": a.type, "v": float(a.max_speed),
+                               "pos": np.asarray(a.position, dtype=float), "fail": None, "ready": float(t)})
+        T = []
+        for tk in windowed:
+            is_int = tk.type == "Int"
+            engaged = sum(1 for a in live if committed.get(a.name) is tk)
+            if is_int:
+                # Intercepts: the simulator sends interceptors until the requirement is met
+                # (T1: two fighters; T2: Int requirement 2.0). Model the number of distinct
+                # fighters still wanted; partial credit per fighter (more interceptors raise
+                # the engagement success probability).
+                need = float(_os_int_need) if _os_int_need else (float(getattr(tk, "required_agents", 0) or 0) or 2.0)
+                req = max(need - engaged - len(getattr(tk, "allocationDetails", {}) or {}) * 0.0, 0.0)
+            else:
+                pending = sum(float(caps[a.type][tidx[tk.type]]) for a in live if committed.get(a.name) is tk)
+                req = max(float(tk.currentReqs[tk.typeIdx]) - pending, 0.0)
+            if req <= 1e-9:
+                continue
+            allowed = {k for k, a in enumerate(live) if vis is None or tk.id in vis.get(a.name, set())}
+            elig = getattr(tk, "eligible_agent_types", None)
+            cap = {}
+            for k, a in enumerate(live):
+                c = float(caps[a.type][tidx[tk.type]])
+                if elig is not None and a.type not in elig:
+                    c = 0.0
+                cap[k] = (1.0 if c > 0 else 0.0) if is_int else c
+            T.append({"id": tk.id, "type": tk.type, "r": t, "D": int(tk.hard_deadline) + (int_slack if is_int else 0),
+                      "p": 0.0 if is_int else float(getattr(tk, "task_duration", 0.0) or 0.0),
+                      "pos": np.asarray(tk.position, dtype=float), "cap": cap, "req": req,
+                      "allowed": allowed, "single_pass": is_int, "fractional": is_int,
+                      "early": (_early_int / max(req, 1.0)) if is_int else 0.0,
+                      "reach": {k: float(a.engage_range) for k, a in enumerate(live)} if is_int else {},
+                      "keep": {k for k, a in enumerate(live) if a.tasks and a.tasks[0] is tk}})
+        out, routed = [], set()
+        first = {}
+        if T:
+            sol = solve_bound({"agents": agents, "tasks": T}, time_limit=time_limit,
+                              conservative=_os.environ.get("RH_CONS", "1") == "1")
+            stats["solves"] += 1
+            stats["secs"] += sol["secs"]
+            stats["max_secs"] = max(stats["max_secs"], sol["secs"])
+            by_id = {tk.id: tk for tk in windowed}
+            for a in live:
+                seq = sol["routes"].get(a.name, [])
+                if seq and a.name not in committed:
+                    first[a.name] = by_id[seq[0]]
+                    routed.add(seq[0])
+            stats["routed"] += len(first)
+        for a in live:
+            if a.name in first:
+                a._goto = None
+                if not a.tasks or a.tasks[0] is not first[a.name]:
+                    out.append((a.name, first[a.name]))
+        rest_agents = [a for a in live if a.name not in first and a.name not in committed]
+        rest_tasks = [tk for tk in tasks if tk.id not in routed]
+        if rest_agents and rest_tasks:
+            out += hung.allocate_tasks(rest_agents, rest_tasks, time_step=t, events=events, force=True,
+                                       agent_known_ids=vis) or []
+        return out
+
+    return plan
+
+
 # ---------------------------------------------------------------- registry
 def build_method(name: str, env, ckpt_dir: Optional[str] = None, seed: int = 0, script=None) -> Callable:
     """Return plan(env, events) for a freshly reset env. ``name`` grammar:
@@ -183,6 +283,13 @@ def build_method(name: str, env, ckpt_dir: Optional[str] = None, seed: int = 0, 
     def mask_for(tasks):
         m = visibility(env, info)
         return feasible_mask(env, m, tasks) if feas else m
+
+    if solver == "RollingMILP":
+        if feas:
+            raise ValueError("RollingMILP already enforces deadlines")
+        import os as _os
+        return build_rolling_milp(env, info, time_limit=float(_os.environ.get("RH_TL", "1.0")),
+                                  int_slack=int(_os.environ.get("RH_INT_SLACK", "0")))
 
     if solver == "Hungarian":
         def plan(env, events):

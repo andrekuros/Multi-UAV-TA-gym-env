@@ -297,6 +297,95 @@ Picture & 12 & 18 & 24 & 12 & 18 & 24 \\
     mac("NAttnGlobFeas", f2(mean(ao, "WPS_attn", "Global-Hungarian-Feas|A|rtb")))
 
 
+def table_rh(g, dg, do, rh):
+    """Rolling-horizon routing vs Hungarian at matched information, replanning and posture."""
+    conds = [(r, i) for r in ("S20+E", "S20+E+D") for i in ("rtb", "patrol")]
+    cases = [("WPS_attn", g, "Multi-front"), ("WPS_attn_det", dg, "Static pop-ups")]
+    res = {}
+    for case, base, _ in cases:
+        for info in ("Local", "Team", "Global"):
+            for r, i in conds:
+                a = {s: float(x["n_on_time"]) for s, x in rh[(case, f"{info}-RollingMILP|{r}|{i}")].items()}
+                b = vals(base, case, f"{info}-Hungarian|{r}|{i}")
+                common = sorted(set(a) & set(b))
+                d = np.array([a[s] - b[s] for s in common])
+                res[(case, info, r, i)] = (*paired_boot(d), signflip_p(d), np.mean([a[s] for s in common]),
+                                           np.mean([b[s] for s in common]))
+    keys = list(res)
+    adj = dict(zip(keys, holm(np.array([res[k][3] for k in keys]))))
+    bound = {s: float(x["milp_bound"]) for s, x in do[("WPS_attn_det", "Oracle-MILPReplay|A|rtb")].items()}
+    rows = []
+    show = ("S20+E+D", "patrol")
+    for case, base, lab in cases:
+        for info in ("Local", "Team", "Global"):
+            m, lo, hi, p, mr, mh = res[(case, info, *show)]
+            star = "$^{*}$" if adj[(case, info, *show)] < 0.05 else ""
+            share = ""
+            if case == "WPS_attn_det":
+                v = rh[(case, f"{info}-RollingMILP|{show[0]}|{show[1]}")]
+                share = f"{100 * np.mean([float(v[s]['n_on_time']) / bound[s] for s in v if bound.get(s, 0) > 0]):.0f}\\%"
+            rows.append(f"{lab if info == 'Local' else ''} & {info} & {f2(mh)} & {f2(mr)} & "
+                        f"${m:+.2f}$ [{lo:+.2f}, {hi:+.2f}]{star} & {share or '--'} \\\\")
+        if case == "WPS_attn":
+            rows.append("\\midrule")
+    n_sig_pos = sum(1 for k in keys if adj[k] < 0.05 and res[k][0] > 0)
+    n_sig_neg = sum(1 for k in keys if adj[k] < 0.05 and res[k][0] < 0)
+    n_sig_pos_det = sum(1 for k in keys if k[0] == "WPS_attn_det" and adj[k] < 0.05 and res[k][0] > 0)
+    n_det = sum(1 for k in keys if k[0] == "WPS_attn_det")
+    mac("NRHContrasts", str(len(keys)))
+    mac("NRHSigPos", str(n_sig_pos))
+    mac("NRHSigNeg", str(n_sig_neg))
+    mac("NRHSigPosDet", str(n_sig_pos_det))
+    mac("NRHDetContrasts", str(n_det))
+    for case, tag in (("WPS_attn", "Attn"), ("WPS_attn_det", "Det")):
+        for info in ("Local", "Team", "Global"):
+            m, lo, hi, *_ = res[(case, info, *show)]
+            mac(f"DRH{tag}{info}", ci(m, lo, hi))
+    det_d = [res[k][0] for k in keys if k[0] == "WPS_attn_det"]
+    mac("NRHDetMin", f"{min(det_d):+.2f}")
+    mac("NRHDetMax", f"{max(det_d):+.2f}")
+    att_d = [res[k][0] for k in keys if k[0] == "WPS_attn"]
+    mac("NRHAttnMin", f"{min(att_d):+.2f}")
+    mac("NRHAttnMax", f"{max(att_d):+.2f}")
+    mac("NRHSigPosAttn", str(n_sig_pos - n_sig_pos_det))
+    mac("NRHAttnContrasts", str(len(keys) - n_det))
+    m, lo, hi, *_ = res[("WPS_attn", "Global", "S20+E", "patrol")]
+    mac("DRHAttnGlobalTwentyPatrol", ci(m, lo, hi))
+    sw_rh = np.mean([float(x["n_task_switches"]) for x in rh[("WPS_attn_det", "Global-RollingMILP|S20+E+D|patrol")].values()])
+    sw_h = np.mean([float(x["n_task_switches"]) for x in dg[("WPS_attn_det", "Global-Hungarian|S20+E+D|patrol")].values()])
+    mac("NRHSwDet", f1(sw_rh))
+    mac("NHSwDet", f1(sw_h))
+    # best rolling-horizon share of bound and its absolute value
+    best = max(((info, r, i) for info in ("Local", "Team", "Global") for r, i in conds),
+               key=lambda c: np.mean([float(x["n_on_time"]) for x in rh[("WPS_attn_det", f"{c[0]}-RollingMILP|{c[1]}|{c[2]}")].values()]))
+    v = rh[("WPS_attn_det", f"{best[0]}-RollingMILP|{best[1]}|{best[2]}")]
+    mac("SRHBest", f"{100 * np.mean([float(v[s]['n_on_time']) / bound[s] for s in v if bound.get(s, 0) > 0]):.0f}\\%")
+    mac("NRHBestDet", f2(np.mean([float(x["n_on_time"]) for x in v.values()])))
+    mac("NRHBestDetCfg", f"{best[0]}, {POL[best[1]]}, {'patrol' if best[2] == 'patrol' else 'RTB'}")
+    allrows = [x for by in rh.values() for x in by.values()]
+    mac("NRHSolveMean", f"{1e3 * np.mean([float(x['rh_secs_mean']) for x in allrows]):.0f}")
+    mac("NRHSolveMax", f"{max(float(x['rh_secs_max']) for x in allrows):.1f}")
+    mac("NRHSolves", f1(np.mean([float(x['rh_solves']) for x in allrows])))
+    body = r"""\begin{table}[t]
+\centering
+\caption{Rolling-horizon routing (RH) versus Hungarian matching at matched information model,
+replanning (20-step + discovery) and posture (patrol); $N{=}200$, paired by seed. $^{*}$: Holm-adjusted $p<0.05$
+over %d contrasts (2 scenarios $\times$ 3 pictures $\times$ 2 replanning policies $\times$ 2 postures).
+Last column: RH share of the exact bound.}
+\label{tab:rh}
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{llcccc}
+\toprule
+Scenario & Picture & Hung. & RH & $\Delta$ [95\%% CI] & Bound \\
+\midrule
+%s
+\bottomrule
+\end{tabular}
+\end{table}
+""" % (len(keys), "\n".join(rows))
+    write("tab_rh.tex", body)
+
+
 def legacy_numbers():
     """Legacy-reset grid: confirms the main conclusions do not hinge on the reset fix."""
     g = load(os.path.join(RES, "attn_grid_resetlegacy.csv"))
@@ -317,6 +406,9 @@ def main():
     table_contrasts(g)
     table_bound(dg, do)
     table_fleet(sw, ao)
+    rhp = os.path.join(RES, "rh_grid.csv")
+    if os.path.exists(rhp):
+        table_rh(g, dg, do, load(rhp))
     legacy_numbers()
     lines = ["% Auto-generated by experiments/taes/make_tables.py -- do not edit by hand."]
     for k, v in MACROS.items():

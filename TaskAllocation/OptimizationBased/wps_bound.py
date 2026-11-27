@@ -70,9 +70,21 @@ def solve_bound(inst: Dict, time_limit: float = 60.0, mip_rel_gap: float = 0.0,
     if conservative:
         T = [dict(tk, p=tk["p"] + 1.0, D=tk["D"] - 1) for tk in T]
 
-    def tt(k, pi, pj):
+    # Optional fields used by the online rolling-horizon planner (absent for the bound):
+    #   agent["ready"]  earliest time the UAV is free (default 0)
+    #   task["req"]     residual requirement (default 1.0)
+    #   task["reach"]   {k: engagement range} for intercepts (travel ends within reach)
+    #   task["allowed"] set of agent indices that may serve the task (visibility)
+    #   task["keep"]    set of agent indices currently assigned (small bonus against churn)
+    #   task["single_pass"] no repeated passes by one UAV (requirement met by distinct UAVs)
+    #   task["early"]       objective penalty per step of service-start delay (conservative mode)
+    #   task["fractional"]  z_j continuous: partial credit per UAV (e.g. more interceptors
+    #                       raise the engagement success probability)
+    def tt(k, pi, pj, j=None):
         v = A[k]["v"]
         d = float(np.linalg.norm(pi - pj))
+        if j is not None:
+            d = max(d - float(T[j].get("reach", {}).get(k, 0.0)), 0.0)
         if conservative:
             return float(math.ceil(d / v))
         return max(d - v, 0.0) / v
@@ -89,15 +101,16 @@ def solve_bound(inst: Dict, time_limit: float = 60.0, mip_rel_gap: float = 0.0,
         integ.append(1 if is_int else 0)
         return len(names) - 1
 
-    z = [var(("z", j), 0, 1, True) for j in range(nT)]
+    z = [var(("z", j), 0, 1, not T[j].get("fractional", False)) for j in range(nT)]
     y, u, s, npass = {}, {}, {}, {}
     for k, ag in enumerate(A):
         for j, tk in enumerate(T):
             c = tk["cap"][k]
-            if c <= 0:
+            if c <= 0 or ("allowed" in tk and k not in tk["allowed"]):
                 continue
-            n = int(math.ceil(1.0 / c - 1e-9))
-            lo = max(tk["r"], tt(k, ag["pos"], tk["pos"]))
+            req = float(tk.get("req", 1.0))
+            n = 1 if tk.get("single_pass") else int(math.ceil(req / c - 1e-9))
+            lo = max(tk["r"], float(ag.get("ready", 0.0)) + tt(k, ag["pos"], tk["pos"], j))
             hi_single = tk["D"] - tk["p"]
             if ag["fail"] is not None:
                 hi_single = min(hi_single, ag["fail"] - tk["p"])
@@ -120,7 +133,7 @@ def solve_bound(inst: Dict, time_limit: float = 60.0, mip_rel_gap: float = 0.0,
                 if i == j:
                     continue
                 # earliest finish of i (single pass) + travel must allow j before its latest start
-                if lb[s[k, i]] + T[i]["p"] + tt(k, T[i]["pos"], T[j]["pos"]) > ub[s[k, j]] + 1e-9:
+                if lb[s[k, i]] + T[i]["p"] + tt(k, T[i]["pos"], T[j]["pos"], j) > ub[s[k, j]] + 1e-9:
                     continue
                 x[k, i, j] = var(("x", k, i, j), 0, 1, True)
 
@@ -158,7 +171,7 @@ def solve_bound(inst: Dict, time_limit: float = 60.0, mip_rel_gap: float = 0.0,
                     continue
                 pi = T[i]["p"]
                 ni = npass[k, i]
-                t_ij = tt(k, T[i]["pos"], T[j]["pos"])
+                t_ij = tt(k, T[i]["pos"], T[j]["pos"], j)
                 M = ub[s[k, i]] + pi * ni + t_ij - lb[s[k, j]]
                 if M <= 0:
                     continue
@@ -168,13 +181,14 @@ def solve_bound(inst: Dict, time_limit: float = 60.0, mip_rel_gap: float = 0.0,
                     coef[u[k, i]] = -(ni - 1) * pi
                 add(coef, pi + t_ij - M, np.inf)
     for j in range(nT):
-        coef = {z[j]: 1.0}
+        req = float(T[j].get("req", 1.0))
+        coef = {z[j]: req}
         for k in range(len(A)):
             if (k, j) in y:
-                c = T[j]["cap"][k]
+                c = min(T[j]["cap"][k], req)
                 coef[y[k, j]] = coef.get(y[k, j], 0.0) - c
                 if (k, j) in u:
-                    coef[u[k, j]] = -(1.0 - c)
+                    coef[u[k, j]] = -(req - c)
         add(coef, -np.inf, 0)                                        # z_j <= delivered capability
 
     Am = lil_matrix((len(rows), nv))
@@ -194,12 +208,20 @@ def solve_bound(inst: Dict, time_limit: float = 60.0, mip_rel_gap: float = 0.0,
             cobj[idx] += 1e-3
         for key, idx in s.items():
             cobj[idx] += 1e-6
+        for (k, j), idx in y.items():
+            if k in T[j].get("keep", ()):
+                cobj[idx] -= 2e-3
+        # task["early"]: value lost per step of delay in service start (time-critical tasks
+        # such as intercepts of moving threats, whose state degrades while they are unserved)
+        for (k, j), idx in s.items():
+            if T[j].get("early", 0.0):
+                cobj[idx] += float(T[j]["early"])
     t0 = time.time()
     res = milp(cobj, constraints=LinearConstraint(Am.tocsr(), lo, hi), integrality=np.array(integ),
                bounds=Bounds(np.array(lb), np.array(ub)),
                options={"time_limit": float(time_limit), "mip_rel_gap": float(mip_rel_gap), "disp": False})
     secs = time.time() - t0
-    inc = float(sum(res.x[j] > 0.5 for j in z)) if res.x is not None else float("nan")
+    inc = float(sum(res.x[j] for j in z)) if res.x is not None else float("nan")
     dual = getattr(res, "mip_dual_bound", None)
     bound = float(-dual) if dual is not None and np.isfinite(dual) else inc
     if conservative:

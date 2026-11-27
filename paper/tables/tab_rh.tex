@@ -1,0 +1,22 @@
+\begin{table}[t]
+\centering
+\caption{Rolling-horizon routing (RH) versus Hungarian matching at matched information model,
+replanning (20-step + discovery) and posture (patrol); $N{=}200$, paired by seed. $^{*}$: Holm-adjusted $p<0.05$
+over 24 contrasts (2 scenarios $\times$ 3 pictures $\times$ 2 replanning policies $\times$ 2 postures).
+Last column: RH share of the exact bound.}
+\label{tab:rh}
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{llcccc}
+\toprule
+Scenario & Picture & Hung. & RH & $\Delta$ [95\% CI] & Bound \\
+\midrule
+Multi-front & Local & 10.12 & 10.20 & $+0.07$ [-0.32, +0.47] & -- \\
+ & Team & 11.63 & 11.46 & $-0.18$ [-0.56, +0.20] & -- \\
+ & Global & 13.57 & 13.26 & $-0.32$ [-0.69, +0.06] & -- \\
+\midrule
+Static pop-ups & Local & 4.70 & 5.42 & $+0.73$ [+0.53, +0.94]$^{*}$ & 23\% \\
+ & Team & 6.01 & 6.94 & $+0.93$ [+0.66, +1.19]$^{*}$ & 30\% \\
+ & Global & 9.38 & 10.79 & $+1.40$ [+1.05, +1.75]$^{*}$ & 46\% \\
+\bottomrule
+\end{tabular}
+\end{table}

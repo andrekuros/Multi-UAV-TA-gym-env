@@ -36,7 +36,8 @@ Multi-UAV strike, intercept, and reconnaissance tasks that appear during a missi
 Most studies of this problem compare allocation algorithms; we ask instead which mission-management levers actually determine how many perishable tasks are served on time.
 In an open simulator with heterogeneous fighters and reconnaissance UAVs, moving threats, pop-up targets, and attrition, we vary the information model (per-vehicle, fused team picture, full information), the replanning policy (periodic, event-driven, discovery-triggered, every step), the posture of idle vehicles (return to base or area patrol), the allocator (Hungarian matching, consensus-based bundle auction, performance impact, urgency cost shaping, deadline-feasibility masking), and the fleet size, with common random numbers, 200 test seeds per configuration, and multiplicity-corrected paired tests.
 Replanning when any vehicle detects a new task raises on-time completions by \DDisc{} per episode and matches every-step replanning with about a quarter of the replans; fusing detections into a team picture adds \DTeam{}; none of the \NAllocContrasts{} allocator and cost-shaping contrasts is a significant improvement.
-On a variant with static pop-ups we compute an exact mixed-integer upper bound: the best online policy reaches \SGlobBest{} of it even with full information, a clairvoyant matching heuristic \SClair{}, and replayed offline routes \SReplay{}, so the remaining headroom lies in anticipatory routing rather than in better scoring.
+On a variant with static pop-ups we compute an exact mixed-integer upper bound: full-information matching reaches \SGlobBest{} of it and replayed offline routes \SReplay{}.
+An online rolling-horizon routing planner over the currently known tasks improves on matching in all \NRHDetContrasts{} matched static-pop-up conditions (by \NRHDetMin{} to \NRHDetMax{} completions) but reaches only \SRHBest{} of the bound, and is not reliably better than matching against pursuing threats; the remaining headroom requires anticipating where tasks will appear.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -64,7 +65,7 @@ We address five research questions:
   \item \textbf{RQ2 (replanning):} how should replanning be triggered, and at what reassignment cost?
   \item \textbf{RQ3 (posture and fleet):} do idle vehicles that patrol, or a larger fleet, change outcomes?
   \item \textbf{RQ4 (allocator):} does the choice of allocator or cost shaping matter once RQ1--RQ3 are controlled?
-  \item \textbf{RQ5 (headroom):} how far are online policies from what is achievable at all?
+  \item \textbf{RQ5 (headroom):} how far are online policies from what is achievable at all, and does routing over the known tasks close the gap?
 \end{itemize}
 
 The contributions are:
@@ -72,6 +73,7 @@ The contributions are:
   \item A factorial, paired evaluation of information, replanning, posture, allocator, and fleet levers with common random numbers, 200 test seeds per configuration, and Holm-corrected paired tests (Sections~\ref{sec:design}--\ref{sec:results}).
   \item Evidence that the replanning trigger and the information model dominate the allocator: discovery-triggered replanning and a fused team picture each change on-time completions by more than any allocator or cost-shaping alternative, none of which is significantly better than Hungarian matching (Section~\ref{sec:results}).
   \item An exact mixed-integer upper bound on on-time completions, constructed as a relaxation of the simulator and validated by replaying its routes, which shows that even full-information online matching reaches less than half of the achievable value (Section~\ref{sec:bound}).
+  \item An online rolling-horizon routing planner built on the same model, which improves on matching where tasks are static but not against pursuing threats, and which isolates anticipation of future tasks---not routing over known ones---as the source of the remaining headroom (Section~\ref{sec:rh}).
   \item An open simulator, scenario registry, harness, and per-episode results, together with three evaluation pitfalls we found and corrected---unequal replanning cadence across methods, outcome randomness that de-pairs ``paired'' comparisons, and service progress lost on re-assignment (Section~\ref{sec:fidelity}).
 \end{enumerate}
 
@@ -195,6 +197,14 @@ With the legacy settings, the harness reproduces the original code seed-for-seed
 It is an anticipatory heuristic, not an optimum.
 \textbf{MILP route replay}: executes in the simulator the routes of a conservative version of the bound model below (integer travel steps, one extra step per service pass, one-step deadline margin), pre-positioning each UAV at its next pop-up and assigning it at release.
 
+\subsection{Rolling-horizon routing}
+\label{sec:rhmethod}
+The rolling-horizon planner (RH) solves, at every replanning instant, the conservative version of the orienteering model of Section~\ref{sec:boundmodel} over the windowed tasks that are open and visible under the information model; it has no knowledge of future pop-ups or failures.
+Each UAV starts its route from its current position, or---if it is servicing a task---from that task at the time the service ends; residual requirements account for passes already under way, and each task may be served only by UAVs that see it under the information model.
+Intercepts are modeled as requiring two distinct fighters (the simulator's requirement), with travel ending within engagement range, partial credit per fighter, and a small penalty (0.01 per step, chosen on validation seeds) on delayed service start, because a pursuing threat's state degrades while it is unserved.
+Only the first leg of each route is executed; UAVs without a route are matched by Hungarian to the remaining tasks, static tasks included; a small bonus for keeping a UAV's current task limits churn.
+HiGHS~\cite{huangfu2018highs} solves each instance with a 1~s limit (mean \NRHSolveMean{}~ms, maximum \NRHSolveMax{}~s, \NRHSolves{} solves per episode on average).
+
 \subsection{Exact upper bound}
 \label{sec:boundmodel}
 For the static-pop-up scenario we bound the number of on-time completions of \emph{any} policy---online or offline, with any information---by a relaxation of the simulator.
@@ -296,6 +306,16 @@ On the multi-front scenario, knowledge of future spawns adds little to full-info
 
 \input{tables/tab_bound.tex}
 
+\subsection{Rolling-horizon routing over known tasks}
+\label{sec:rh}
+Table~\ref{tab:rh} compares RH with Hungarian matching at identical information, replanning, and posture.
+On static pop-ups RH is significantly better in all \NRHDetContrasts{} matched conditions, by \NRHDetMin{} to \NRHDetMax{} on-time completions, with fewer reassignments (\NRHSwDet{} versus \NHSwDet{} per episode, full information, discovery, patrol); its best configuration (\NRHBestDetCfg{}) completes \NRHBestDet{} tasks, \SRHBest{} of the bound against \SGlobBest{} for the best matching configuration.
+Sequencing tasks per vehicle thus recovers part of the headroom, but only a small part: replayed offline routes reach \SReplay{}, and the clairvoyant matching heuristic, which knows the future but does not route, reaches \SClair{}.
+The difference between RH and the replayed routes is the value of knowing \emph{where and when} tasks will appear.
+On the multi-front scenario RH is not reliably better than matching (\NRHSigPosAttn{} of \NRHAttnContrasts{} contrasts significant, effects \NRHAttnMin{} to \NRHAttnMax{}): it helps with clock-driven replanning (e.g., \DRHAttnGlobalTwentyPatrol{} with full information, 20-step, patrol) but not once discovery triggers are used, because intercept targets move and react to the vehicles, so planned sequences go stale between replans.
+
+\input{tables/tab_rh.tex}
+
 % =====================================================================================
 \section{Discussion}
 \label{sec:discussion}
@@ -309,8 +329,9 @@ Allocator refinements, including hand-designed and learned cost shaping, come la
 \textbf{Headroom.}
 The bound shows that this ranking is not the end of the story.
 Even full-information matching leaves more than half of the achievable on-time completions unserved on static pop-ups, and replaying offline routes recovers most of them.
-The gap is not closed by knowing the future alone (the clairvoyant heuristic) but by planning routes over it: committing vehicles to sequences of tasks rather than one task at a time.
-Rolling-horizon routing over the known and predicted pop-ups, with scenario sampling~\cite{bent2004scenario} or waiting and relocation strategies~\cite{mitrovic2004waiting,ichoua2006exploiting}, is the natural next method; the bound and the replay interface provide a yardstick for it.
+Neither ingredient alone closes the gap: knowing the future without routing (the clairvoyant heuristic) reaches \SClair{}, and routing without knowing the future (RH) reaches \SRHBest{}; only their combination (replayed offline routes) reaches \SReplay{}.
+For operations this points to anticipation---intelligence preparation that predicts where and when pop-ups are likely, and prepositioning against those predictions---as the next lever, rather than more elaborate online optimization over what is already known.
+Rolling-horizon routing over \emph{sampled} future pop-ups~\cite{bent2004scenario}, or waiting and relocation strategies~\cite{mitrovic2004waiting,ichoua2006exploiting}, are natural next methods; the bound and the replay interface provide a yardstick for them.
 
 \textbf{Evaluation practice.}
 Two of the three pitfalls in Section~\ref{sec:fidelity}---unequal replanning cadence and de-paired seeds---would affect any comparison of allocators in a dynamic simulator, and the first produced an effect of the same size as the improvements typically claimed for new allocators.
@@ -321,6 +342,7 @@ Results are from simulation with point-mass kinematics, a single base, and ideal
 The exact bound covers the static-pop-up scenario only, because intercepts of pursuing threats with stochastic engagements do not admit a policy-independent offline instance.
 CBBA is run with bundle length one and without the time-window extension of~\cite{ponda2010cbbatw}.
 Learned edge scorers were evaluated only in preliminary experiments; we report hand-designed shaping as their representative.
+RH uses a 1~s solve limit, an approximate intercept model, and one tuned weight (selected on validation seeds); a faster or more accurate threat model could change its multi-front result.
 Arrival rate and window length were fixed per scenario.
 
 % =====================================================================================
@@ -328,7 +350,7 @@ Arrival rate and window length were fixed per scenario.
 \label{sec:conclusion}
 In multi-UAV allocation of perishable tasks with an incomplete picture, the decisive design choices are when the assignment is recomputed, what the allocator is allowed to know, and where idle vehicles wait.
 Discovery-triggered replanning, a fused team picture, and patrolling idle vehicles each change on-time completions more than any allocator or cost-shaping alternative we tested, none of which improves on Hungarian matching at matched conditions.
-An exact upper bound shows that even full-information online matching achieves less than half of what offline routing achieves, locating the remaining headroom in anticipatory routing.
+An exact upper bound shows that even full-information online matching achieves less than half of what offline routing achieves; online rolling-horizon routing over the known tasks recovers only a small part of that gap, which locates the remaining headroom in anticipating where and when tasks will appear.
 The simulator, harness, per-episode results, and bound are released to support evaluations of such methods under common random numbers and matched replanning.
 
 \section*{Acknowledgment}

@@ -39,7 +39,7 @@ FIELDS = [
     "replans", "trig_period", "trig_event", "trig_discovery", "trig_always",
     "n_task_switches", "n_reallocations", "total_distance", "reserve_idle_fraction",
     "threats_intercepted", "losses", "decision_ms_mean", "decision_ms_max", "script_match",
-    "milp_bound", "milp_incumbent", "milp_secs",
+    "milp_bound", "milp_incumbent", "milp_secs", "rh_solves", "rh_secs_mean", "rh_secs_max",
 ]
 
 
@@ -131,6 +131,9 @@ def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: 
         "milp_bound": float(getattr(env, "_milp_solution", {}).get("bound", float("nan"))),
         "milp_incumbent": float(getattr(env, "_milp_solution", {}).get("incumbent", float("nan"))),
         "milp_secs": float(getattr(env, "_milp_solution", {}).get("secs", float("nan"))),
+        "rh_solves": int(getattr(env, "_rh_stats", {}).get("solves", 0)),
+        "rh_secs_mean": float(getattr(env, "_rh_stats", {}).get("secs", 0.0)) / max(getattr(env, "_rh_stats", {}).get("solves", 0), 1),
+        "rh_secs_max": float(getattr(env, "_rh_stats", {}).get("max_secs", 0.0)),
     }
 
 
