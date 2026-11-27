@@ -89,12 +89,14 @@ def _script_key(log):
 
 
 def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: bool = True,
-                ckpt_dir: str | None = None, preserve: bool = True) -> dict:
+                ckpt_dir: str | None = None, preserve: bool = True, trace=None) -> dict:
     """preserve=True (TAES default): a UAV released by an allocation reset and re-assigned the
     task it was servicing resumes it; preserve=False is the legacy restart-from-zero."""
     script = record_script(case, seed, crn, preserve) if method.startswith("Oracle") else None
     env = make_env(case, idle, crn, preserve)
     _, info = env.reset(seed=seed)
+    if trace is not None:
+        trace.begin(env)
     plan = build_method(method, env, ckpt_dir=ckpt_dir, seed=seed, script=script)
     policy = ReplanPolicy(replan)
     done = {a: False for a in env.agents}
@@ -103,11 +105,14 @@ def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: 
     while not all(done.values()) and not all(trunc.values()):
         events = _events(info)
         actions = {}
-        if policy.should_replan(env.time_steps, events, env.agent_visibility_map()):
+        replanned = policy.should_replan(env.time_steps, events, env.agent_visibility_map())
+        if replanned:
             t0 = time.perf_counter()
             actions = _apply(env, plan(env, events))
             dms.append((time.perf_counter() - t0) * 1e3)
         _, _, done, trunc, info = env.step(actions)
+        if trace is not None:
+            trace.after_step(env, replanned)
         if (all(done.values()) or all(trunc.values())) and isinstance(info, dict) and "metrics" in info:
             latest = info["metrics"]
     m = latest or {}

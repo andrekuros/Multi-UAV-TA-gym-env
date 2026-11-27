@@ -227,8 +227,24 @@ def framework():
     return fig
 
 
+SNAPSHOT = dict(case="WPS_attn", method="Team-Hungarian", replan="S20+E+D", idle="patrol",
+                seed=1, t=60, views=("global", "team", "local:R1_agent0"))
+
+
+def snapshot(cfg=SNAPSHOT):
+    """Scenario snapshot: one recorded test episode drawn under the three information models."""
+    from mUAV_TA.viz import record, snapshot_figure
+    _, trace = record(cfg["case"], cfg["method"], cfg["replan"], cfg["idle"], cfg["seed"])
+    return snapshot_figure(trace, cfg["t"], list(cfg["views"]))
+
+
 def main():
     os.makedirs(FIG, exist_ok=True)
+    snap = snapshot()
+    snap.savefig(os.path.join(FIG, "fig_taes_snapshot.pdf"), bbox_inches="tight", pad_inches=0.02)
+    snap.savefig(os.path.join(FIG, "fig_taes_snapshot.png"), dpi=300, bbox_inches="tight",
+                 pad_inches=0.02)
+    print("wrote fig_taes_snapshot")
     fw = framework()
     fw.savefig(os.path.join(FIG, "fig_taes_framework.pdf"), bbox_inches="tight")
     fw.savefig(os.path.join(FIG, "fig_taes_framework.png"), dpi=220, bbox_inches="tight")

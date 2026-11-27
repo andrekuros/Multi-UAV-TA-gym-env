@@ -148,6 +148,23 @@ python experiments/wps_metric_sensitivity.py \
   --csv experiments/results/wps_final_eval_episodes.csv
 ```
 
+## Publication renderer (`mUAV_TA/viz/`)
+
+Records an episode with the TAES harness (ground truth, every UAV's known-task set, assignments,
+window outcomes, replan instants) and draws any information picture of any instant as a vector
+figure or an animation. Views: `global`, `team` (union of the UAV pictures), `local:<uav name>`.
+
+```bash
+python -m mUAV_TA.viz record   --case WPS_attn --method Team-Hungarian --replan S20+E+D \
+                               --idle patrol --seed 1 --out trace.json
+python -m mUAV_TA.viz snapshot trace.json --t 60 --views global,team,local:R1_agent0 --out snap.pdf
+python -m mUAV_TA.viz animate  trace.json --views global,team,local:R1_agent0 --out episode.mp4
+```
+
+From Python: `run_episode(..., trace=EpisodeRecorder())`, then `snapshot_figure(trace, t, views)`
+or `draw_frame(ax, trace, i, view)` for custom layouts. The trace is plain JSON (schema in
+`recorder.py`). Paper Fig. 1 is `experiments/taes/plot_taes.py::snapshot`.
+
 ## 3D visualization
 
 The API prefers `experiments/results/wps_escort_replay.json`, then `wps_commit_replay.json`.

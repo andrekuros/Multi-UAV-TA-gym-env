@@ -148,6 +148,7 @@ An idle UAV either returns to base (RTB) or patrols its cell of an area partitio
 \label{sec:sim}
 \subsection{Simulator and scenario}
 The simulator is a PettingZoo~\cite{terry2021pettingzoo} parallel environment with geometry routines in Rust, released with this paper~\cite{multi_uav_ta_gym}; Fig.~\ref{fig:framework} shows the evaluation pipeline.
+An episode recorder stores ground truth, every UAV's known-task set, assignments, and window outcomes at each step, and a renderer draws any information picture of a recorded instant as a vector figure or an animation (Fig.~\ref{fig:snapshot}).
 The area is $1200\times700$ units with a single base; episodes last $H{=}150$ steps.
 The primary scenario (\emph{multi-front}) has 12 UAVs: four F1 fighters (speed 40), two F2 fighters (30), four R1 reconnaissance (10), and two R2 reconnaissance (16).
 F2 delivers a full attack capability per pass and F1 0.7; R1 delivers a full reconnaissance capability and R2 0.6; both fighter types intercept.
@@ -155,6 +156,17 @@ Twelve static tasks are present at $t{=}0$; two threat groups (8 and 6 threats) 
 Sensing radius is $R{=}90$ without sharing.
 On average an episode contains \NWindowed{} windowed tasks (about 14 intercepts and 12 static pop-ups).
 A second scenario (\emph{hard}) has 8 UAVs, $R{=}120$, and $W{=}25$; a third (\emph{static pop-ups}) replaces the threats by static Rec/Att pop-ups at matched load (\NDetWindowed{} windowed tasks) and is used for the exact bound (Section~\ref{sec:bound}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_taes_snapshot.pdf}
+\caption{One instant ($t{=}60$) of a multi-front test episode (seed 1; team picture, Hungarian matching, 20-step + discovery replanning, patrol) drawn under the three information models.
+(a)~Ground truth.
+(b)~Team picture, the union of the UAVs' known-task sets: of 18 open tasks, 8 are missing, seven of them threats of the burst that has just entered at the lower edge, which no UAV has yet come within sensing range of (this scenario broadcasts no cue).
+(c)~Picture of the circled reconnaissance UAV alone ($\Kat$): 3 tasks.
+Hollow markers are open tasks absent from that picture; the dashed line separates the two fronts; dark lines are current assignments and faint lines the last 10 steps of each track.}
+\label{fig:snapshot}
+\end{figure*}
 
 \begin{figure}[t]
 \centering

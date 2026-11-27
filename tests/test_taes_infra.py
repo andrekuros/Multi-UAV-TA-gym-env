@@ -98,3 +98,17 @@ def test_rolling_milp_below_bound():
         env.reset(seed=seed)
         b = solve_bound(build_instance(env, record_script("WPS_attn_det", seed)))
         assert r["rh_solves"] > 0 and r["n_on_time"] <= b["bound"]
+
+
+def test_viz_recorder_and_render(tmp_path):
+    from mUAV_TA.viz import record, snapshot_figure, known_set
+    row, trace = record("WPS_attn", "Team-Hungarian", "S20+E+D", "patrol", 1)
+    assert len(trace["frames"]) == 151
+    assert sum(o["on_time"] for o in trace["outcomes"].values()) == row["n_on_time"]
+    f = trace["frames"][60]
+    team = known_set(f, "team")
+    for name, ids in f["known"].items():          # local pictures are subsets of the team picture
+        assert set(ids) <= team
+    out = tmp_path / "snap.pdf"
+    snapshot_figure(trace, 60, ["global", "team", "local:R1_agent0"], str(out))
+    assert out.stat().st_size > 10_000
