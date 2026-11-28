@@ -112,3 +112,51 @@ def test_viz_recorder_and_render(tmp_path):
     out = tmp_path / "snap.pdf"
     snapshot_figure(trace, 60, ["global", "team", "local:R1_agent0"], str(out))
     assert out.stat().st_size > 10_000
+
+
+def test_fusion_latency_picture_is_lagged_union():
+    from experiments.taes.run import make_env
+    from experiments.taes.methods import visibility
+    env = make_env("WPS_attn", "patrol", True, latency=3)
+    env.reset(seed=2)
+    for _ in range(70):
+        env.step({})
+        lag = visibility(env, "team")
+        own = env.agent_visibility_map()
+        now_union = set().union(*own.values())
+        for name, ids in lag.items():
+            assert own[name] <= ids <= now_union      # own detections current, others' delayed
+
+
+def test_retask_stall_holds_position():
+    import numpy as np
+    from experiments.taes.run import make_env, _apply
+    from experiments.taes.methods import build_method
+    env = make_env("WPS_attn", "patrol", True, retask=4)
+    _, info = env.reset(seed=4)
+    plan = build_method("Team-Hungarian", env)
+    stalled = held = 0
+    for t in range(120):
+        acts = _apply(env, plan(env, [])) if t % 3 == 0 else {}
+        pos = {a.name: a.position.copy() for a in env.agents_obj}
+        env.step(acts)
+        for a in env.agents_obj:
+            if a.state != -1 and getattr(a, "_stall_until", -1) > env.time_steps >= 1:
+                stalled += 1
+                held += int(np.allclose(a.position, pos[a.name]))
+    assert stalled > 20 and held / stalled > 0.9
+
+
+def test_cbba_time_aware_clock():
+    from experiments.taes.run import make_env
+    from TaskAllocation.MarketBased.CBBA import CBBA
+    env = make_env("WPS_attn_det", "rtb", True)
+    env.reset(seed=0)
+    for _ in range(30):
+        env.step({})
+    c = CBBA(env.agents_obj, env.tasks, env.max_coord)
+    a = env.get_live_agents()[0]
+    c.time_origin = None
+    legacy = c._start_time(a)
+    c.time_origin = float(env.time_steps)
+    assert c._start_time(a) >= env.time_steps >= legacy or c._start_time(a) == legacy

@@ -29,6 +29,16 @@ def visibility(env, info_model: str) -> Optional[Dict[str, Set[int]]]:
     if info_model == "global" or vis is None:
         return None
     if info_model == "team":
+        lag = int(getattr(env, "fusion_latency", 0) or 0)
+        hist = getattr(env, "known_history", None)
+        if lag > 0 and hist:
+            # Fused picture with latency: each UAV has its own current detections plus the
+            # others' detections as they were `lag` steps ago.
+            old = hist[-lag] if len(hist) >= lag else {k: set() for k in vis}
+            union_old: Set[int] = set()
+            for ids in old.values():
+                union_old |= ids
+            return {name: set(vis[name]) | union_old for name in vis}
         union: Set[int] = set()
         for ids in vis.values():
             union |= ids
@@ -291,6 +301,29 @@ def build_method(name: str, env, ckpt_dir: Optional[str] = None, seed: int = 0, 
         return build_rolling_milp(env, info, time_limit=float(_os.environ.get("RH_TL", "1.0")),
                                   int_slack=int(_os.environ.get("RH_INT_SLACK", "0")))
 
+    if solver == "HungarianCommit":
+        # Ablation for the churn mechanism: Hungarian matching that never breaks a commitment.
+        # A UAV en route to, or servicing, an open task keeps it; only uncommitted UAVs are
+        # matched, to tasks no committed UAV covers.
+        def plan(env, events):
+            tasks = _open_tasks(env)
+            live = env.get_live_agents()
+            keep, free = [], []
+            for a in live:
+                tk = a.tasks[0] if a.tasks else None
+                if tk is not None and tk.id != 0 and tk.status != 2 and a.state in (1, 2):
+                    keep.append((a.name, tk))
+                else:
+                    free.append(a)
+            held = {tk.id for _, tk in keep}
+            rest = [tk for tk in tasks if tk.id not in held]
+            out = list(keep)
+            if free and rest:
+                out += hung.allocate_tasks(free, rest, time_step=env.time_steps, events=events,
+                                           force=True, agent_known_ids=mask_for(rest)) or []
+            return out
+        return plan
+
     if solver == "Hungarian":
         def plan(env, events):
             tasks = _open_tasks(env)
@@ -298,10 +331,17 @@ def build_method(name: str, env, ckpt_dir: Optional[str] = None, seed: int = 0, 
                                        events=events, force=True, agent_known_ids=mask_for(tasks))
         return plan
 
-    if solver in ("CBBA", "PI"):
-        if solver == "CBBA":
+    if solver in ("CBBA", "PI") or solver.startswith("CBBA-L"):
+        # "CBBA" is the legacy configuration (bundle length one, path times measured from the
+        # vehicle's last commitment). "CBBA-L<n>" is time-extended CBBA: bundles of up to n
+        # tasks scored along the vehicle's path with arrival times measured from the current
+        # step, so a task whose window would be missed scores -50; the first bundle element is
+        # executed and the bundle is re-auctioned at the next replan (receding horizon).
+        bundle = int(solver.split("-L", 1)[1]) if solver.startswith("CBBA-L") else 1
+        if solver.startswith("CBBA"):
             from TaskAllocation.MarketBased.CBBA_Replan import CBBAReplan
-            alloc = CBBAReplan(env.agents_obj, env.tasks, env.max_coord, seed=seed, replan_interval=10**9)
+            alloc = CBBAReplan(env.agents_obj, env.tasks, env.max_coord, seed=seed, replan_interval=10**9,
+                               time_aware=solver.startswith("CBBA-L"))
         else:
             from TaskAllocation.MarketBased.PerformanceImpact import PerformanceImpact
             alloc = PerformanceImpact(max_coord=env.max_coord, seed=seed, replan_interval=10**9)
@@ -309,7 +349,8 @@ def build_method(name: str, env, ckpt_dir: Optional[str] = None, seed: int = 0, 
         def plan(env, events):
             tasks = _open_tasks(env)
             return alloc.allocate_tasks(env.get_live_agents(), tasks, time_step=env.time_steps, events=events,
-                                        force=True, agent_known_ids=mask_for(tasks), max_tasks_per_agent=1)
+                                        force=True, agent_known_ids=mask_for(tasks),
+                                        max_tasks_per_agent=bundle)
         return plan
 
     if solver == "UrgencyPair":

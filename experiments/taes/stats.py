@@ -47,6 +47,9 @@ def load(path):
     with open(path) as fh:
         for r in csv.DictReader(fh):
             cfg = f"{r['method']}|{r['replan']}|{r['idle']}"
+            k, d = int(r.get("retask") or 0), int(r.get("latency") or 0)
+            if k or d:  # sensitivity runs: suffix keeps nominal keys unchanged
+                cfg += f"|k{k}|d{d}"
             data[(r["case"], cfg)][int(r["seed"])] = r
     return data
 

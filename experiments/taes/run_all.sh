@@ -11,4 +11,13 @@ python3 -m experiments.taes.run --cases WPS_attn_COP_R60,WPS_attn_COP_R90,WPS_at
 
 # Rolling-horizon routing (online MILP), both scenarios
 python3 -m experiments.taes.run --cases WPS_attn,WPS_attn_det --methods Local-RollingMILP,Team-RollingMILP,Global-RollingMILP --replan S20+E,S20+E+D --idle rtb,patrol --n 200 --out $R/rh_grid.csv
+# Reviewer-driven additions: robustness (re-tasking stall, fusion latency), time-extended CBBA,
+# churn mechanism and commitment-keeping ablation.
+python3 -m experiments.taes.run --cases WPS_attn --methods Local-Hungarian,Team-Hungarian --replan S20+E,S20+E+D --idle rtb,patrol --retask 0,1,2,4 --n 200 --out $R/sens_retask.csv
+python3 -m experiments.taes.run --cases WPS_attn --methods Team-Hungarian --replan S20+E,S20+E+D --idle rtb,patrol --latency 1,2,4 --n 200 --out $R/sens_latency.csv
+python3 -m experiments.taes.run --cases WPS_attn,WPS_attn_det --methods Local-CBBA-L1,Local-CBBA-L2,Local-CBBA-L3,Team-CBBA-L1,Team-CBBA-L2,Team-CBBA-L3,Global-CBBA-L1,Global-CBBA-L2,Global-CBBA-L3 --replan S20+E,S20+E+D --idle rtb,patrol --n 200 --out $R/cbba_grid.csv
+python3 -m experiments.taes.run --cases WPS_attn_det --methods Global-Hungarian --replan S20+E,S10+E,S5+E,S2+E,A,S20+E+D --idle rtb,patrol --n 200 --out $R/churn_det.csv
+python3 -m experiments.taes.run --cases WPS_attn_det --methods Global-HungarianCommit --replan S20+E,S10+E,S5+E,S2+E,A,S20+E+D --idle rtb,patrol --n 200 --out $R/churn_commit.csv
+python3 -m experiments.taes.run --cases WPS_attn --methods Local-HungarianCommit,Global-HungarianCommit --replan S20+E,S20+E+D,A --idle rtb --n 200 --out $R/churn_commit_attn.csv
+python3 -m experiments.taes.make_tables
 echo ALL_DONE

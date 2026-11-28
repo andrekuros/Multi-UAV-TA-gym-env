@@ -210,6 +210,11 @@ class MultiUAVEnv(ParallelEnv):
         # preserve_progress: re-assigning a released UAV to the task it was servicing resumes
         #   the service timer (legacy: every allocation reset restarts service from zero).
         self.preserve_progress = bool(getattr(self.config, "preserve_progress", False))
+        # Sensitivity options (default off): a UAV whose commanded target changes holds
+        # position for retask_delay steps (turn / hand-over cost); the fused team picture
+        # lags by fusion_latency steps (read by the planners through known_history).
+        self.retask_delay = int(getattr(self.config, "retask_delay", 0) or 0)
+        self.fusion_latency = int(getattr(self.config, "fusion_latency", 0) or 0)
         self.commit_horizon = int(getattr(self.config, "commit_horizon", 0) or 0)
         self.reassign_penalty = float(getattr(self.config, "reassign_penalty", 0.0) or 0.0)
         self.escort_enabled = bool(getattr(self.config, "escort_enabled", False))
@@ -229,6 +234,8 @@ class MultiUAVEnv(ParallelEnv):
         self._next_threat_id = 0
         self.n_reallocations = 0
         self.n_task_switches = 0
+        import collections as _c
+        self.known_history = _c.deque(maxlen=16)
         self.n_arrivals = 0
         self._pending_reset = False
         self.agent_known_tasks = {}  # agent_name -> set of task ids
@@ -566,6 +573,8 @@ class MultiUAVEnv(ParallelEnv):
         self.F_Reward = 0
         self.n_reallocations = 0
         self.n_task_switches = 0
+        import collections as _c
+        self.known_history = _c.deque(maxlen=16)
         self.n_arrivals = 0
         self._pending_reset = False
         self.agent_known_tasks = {}
@@ -998,6 +1007,13 @@ class MultiUAVEnv(ParallelEnv):
                         #print("Fail:" , agent.id, agent.fail_event )
                         #print(self.agents_obj[agent.id].tasks)
                         continue
+
+                    # Re-tasking: optional stall when the commanded target changes.
+                    cur_tid = agent.tasks[0].id if len(agent.tasks) > 0 else 0
+                    prev_tid = getattr(agent, "_prev_target", None)
+                    if prev_tid is not None and cur_tid != prev_tid:
+                        if cur_tid != 0 and self.retask_delay > 0:
+                            agent._stall_until = self.time_steps + self.retask_delay
                     
                     movement = np.array([0,0])
                     avoid_vector = np.array([0,0]) 
@@ -1170,6 +1186,8 @@ class MultiUAVEnv(ParallelEnv):
                             avoid_vector = np.zeros(2)
 
                     movement = EnvUtils.norm_vector(movement + avoid_vector) * agent.max_speed
+                    if getattr(agent, "_stall_until", -1) > self.time_steps:
+                        movement = np.zeros(2)
                                                                                 
                     agent.position = agent.position + movement 
 
@@ -1177,6 +1195,10 @@ class MultiUAVEnv(ParallelEnv):
 
                     self.exporter.add_drone_state(self.time_steps, agent) 
          
+            for _ag in self.agents_obj:
+                _tk = _ag.tasks[0] if len(_ag.tasks) > 0 else None
+                _ag._prev_target = _tk.id if _tk is not None else 0
+            self.known_history.append({k: set(v) for k, v in self.agent_known_tasks.items()})
             self.all_agent_positions = np.vstack([agent.position for agent in self.agents_obj])
                                        
             self.agent_directions = [ direction for direction in (self.all_agent_positions - self.previous_agents_positions)]            

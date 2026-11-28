@@ -40,6 +40,7 @@ FIELDS = [
     "n_task_switches", "n_reallocations", "total_distance", "reserve_idle_fraction",
     "threats_intercepted", "losses", "decision_ms_mean", "decision_ms_max", "script_match",
     "milp_bound", "milp_incumbent", "milp_secs", "rh_solves", "rh_secs_mean", "rh_secs_max",
+    "retask", "latency", "n_abandoned", "n_dropped_enroute",
 ]
 
 
@@ -56,7 +57,38 @@ def _apply(env, pairs):
     return actions
 
 
-def make_env(case: str, idle: str, crn: bool, preserve: bool = True) -> MultiUAVEnv:
+def _commitments(env) -> dict:
+    """UAV -> (task, in_service) for UAVs committed to an open real task before a replan."""
+    out = {}
+    for a in env.get_live_agents():
+        tk = a.tasks[0] if a.tasks else None
+        if tk is None or tk.id == 0 or tk.status == 2:
+            continue
+        serving = (a.state == 2 and tk.type in ("Rec", "Att") and a.task_start >= 0
+                   and env.time_steps - a.task_start < float(tk.task_duration or 0))
+        out[a.name] = (tk, serving, a.state == 1)
+    return out
+
+
+def _count_redirects(env, before, churn) -> None:
+    """After the step that applied a replan: a UAV whose pre-replan task is still open but is no
+    longer its commanded task was abandoned (if in service) or redirected (if en route)."""
+    live = {a.name: a for a in env.get_live_agents()}
+    for name, (tk, serving, enroute) in before.items():
+        a = live.get(name)
+        if a is None or tk.status == 2:
+            continue
+        cur = a.tasks[0] if a.tasks else None
+        if cur is tk:
+            continue
+        if serving:
+            churn["abandoned"] += 1
+        elif enroute:
+            churn["redirected"] += 1
+
+
+def make_env(case: str, idle: str, crn: bool, preserve: bool = True, retask: int = 0,
+             latency: int = 0) -> MultiUAVEnv:
     flags = dict(WPS_ENV_FLAGS)
     flags["capability_mask"] = False
     flags["saturate_mask"] = False
@@ -65,6 +97,8 @@ def make_env(case: str, idle: str, crn: bool, preserve: bool = True) -> MultiUAV
     cfg.separate_outcome_rng = bool(crn)
     cfg.idle_policy = idle
     cfg.preserve_progress = bool(preserve)
+    cfg.retask_delay = int(retask)
+    cfg.fusion_latency = int(latency)
     return MultiUAVEnv(cfg)
 
 
@@ -89,11 +123,12 @@ def _script_key(log):
 
 
 def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: bool = True,
-                ckpt_dir: str | None = None, preserve: bool = True, trace=None) -> dict:
+                ckpt_dir: str | None = None, preserve: bool = True, trace=None,
+                retask: int = 0, latency: int = 0) -> dict:
     """preserve=True (TAES default): a UAV released by an allocation reset and re-assigned the
     task it was servicing resumes it; preserve=False is the legacy restart-from-zero."""
     script = record_script(case, seed, crn, preserve) if method.startswith("Oracle") else None
-    env = make_env(case, idle, crn, preserve)
+    env = make_env(case, idle, crn, preserve, retask, latency)
     _, info = env.reset(seed=seed)
     if trace is not None:
         trace.begin(env)
@@ -102,15 +137,19 @@ def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: 
     done = {a: False for a in env.agents}
     trunc = {a: False for a in env.agents}
     dms, latest = [], {}
+    churn = {"abandoned": 0, "redirected": 0}
     while not all(done.values()) and not all(trunc.values()):
         events = _events(info)
         actions = {}
         replanned = policy.should_replan(env.time_steps, events, env.agent_visibility_map())
+        before = _commitments(env) if replanned else None
         if replanned:
             t0 = time.perf_counter()
             actions = _apply(env, plan(env, events))
             dms.append((time.perf_counter() - t0) * 1e3)
         _, _, done, trunc, info = env.step(actions)
+        if before:
+            _count_redirects(env, before, churn)
         if trace is not None:
             trace.after_step(env, replanned)
         if (all(done.values()) or all(trunc.values())) and isinstance(info, dict) and "metrics" in info:
@@ -139,6 +178,8 @@ def run_episode(case: str, method: str, replan: str, idle: str, seed: int, crn: 
         "rh_solves": int(getattr(env, "_rh_stats", {}).get("solves", 0)),
         "rh_secs_mean": float(getattr(env, "_rh_stats", {}).get("secs", 0.0)) / max(getattr(env, "_rh_stats", {}).get("solves", 0), 1),
         "rh_secs_max": float(getattr(env, "_rh_stats", {}).get("max_secs", 0.0)),
+        "retask": int(retask), "latency": int(latency),
+        "n_abandoned": churn["abandoned"], "n_dropped_enroute": churn["redirected"],
     }
 
 
@@ -158,13 +199,17 @@ def main(argv=None):
     ap.add_argument("--ckpt-dir", default=None)
     ap.add_argument("--legacy-reset", action="store_true",
                     help="legacy: re-assigning a released UAV restarts its service timer")
+    ap.add_argument("--retask", default="0", help="comma list: steps a re-tasked UAV holds")
+    ap.add_argument("--latency", default="0", help="comma list: team-picture fusion latency")
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
     jobs = [
-        (c, m, r, i, s, not a.no_crn, a.ckpt_dir, not a.legacy_reset)
-        for c, m, r, i in itertools.product(a.cases.split(","), a.methods.split(","), a.replan.split(","), a.idle.split(","))
+        (c, m, r, i, s, not a.no_crn, a.ckpt_dir, not a.legacy_reset, None, int(k), int(d))
+        for c, m, r, i, k, d in itertools.product(a.cases.split(","), a.methods.split(","),
+                                                  a.replan.split(","), a.idle.split(","),
+                                                  a.retask.split(","), a.latency.split(","))
         for s in seeds_for(a.split, a.n)
     ]
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

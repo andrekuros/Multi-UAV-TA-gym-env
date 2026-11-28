@@ -37,6 +37,8 @@
 \newcommand{\SLocBest}{20\%}
 \newcommand{\NDetGlobTwenty}{8.95}
 \newcommand{\NDetGlobEvery}{6.47}
+\newcommand{\NDetLocTwenty}{1.58}
+\newcommand{\NDetLocEvery}{1.37}
 \newcommand{\DDetDisc}{-0.17 [-0.30, -0.03]}
 \newcommand{\DDetPatrol}{+2.48 [+2.21, +2.76]}
 \newcommand{\NFleetLocLegacyTwelve}{6.94}
@@ -80,5 +82,131 @@
 \newcommand{\NRHSolveMean}{51}
 \newcommand{\NRHSolveMax}{1.0}
 \newcommand{\NRHSolves}{29.3}
+\newcommand{\NSensContrasts}{25}
+\newcommand{\NSensSigPos}{25}
+\newcommand{\NSensSigNeg}{0}
+\newcommand{\NSensDiscLMin}{+1.51}
+\newcommand{\NSensDiscLMax}{+2.28}
+\newcommand{\NSensDiscTMin}{+1.05}
+\newcommand{\NSensDiscTMax}{+2.33}
+\newcommand{\NSensTeamMin}{+0.42}
+\newcommand{\NSensTeamMax}{+1.57}
+\newcommand{\NSensPatrolMin}{+0.56}
+\newcommand{\NSensPatrolMax}{+0.92}
+\newcommand{\DSensDiscLNom}{+2.28 [+1.85, +2.71]}
+\newcommand{\DSensDiscTNom}{+1.98 [+1.60, +2.37]}
+\newcommand{\DSensTeamNom}{+1.57 [+1.20, +1.94]}
+\newcommand{\DSensPatrolNom}{+0.84 [+0.53, +1.16]}
+\newcommand{\DSensDiscLKOne}{+2.04 [+1.70, +2.37]}
+\newcommand{\DSensDiscTKOne}{+1.77 [+1.38, +2.15]}
+\newcommand{\DSensTeamKOne}{+0.88 [+0.48, +1.26]}
+\newcommand{\DSensPatrolKOne}{+0.73 [+0.41, +1.06]}
+\newcommand{\DSensDiscLKTwo}{+1.51 [+1.13, +1.91]}
+\newcommand{\DSensDiscTKTwo}{+1.29 [+0.89, +1.71]}
+\newcommand{\DSensTeamKTwo}{+0.92 [+0.56, +1.27]}
+\newcommand{\DSensPatrolKTwo}{+0.92 [+0.60, +1.24]}
+\newcommand{\DSensDiscLKFour}{+1.67 [+1.33, +2.01]}
+\newcommand{\DSensDiscTKFour}{+1.05 [+0.66, +1.43]}
+\newcommand{\DSensTeamKFour}{+0.42 [+0.07, +0.79]}
+\newcommand{\DSensPatrolKFour}{+0.56 [+0.20, +0.91]}
+\newcommand{\DSensDiscTDOne}{+2.11 [+1.70, +2.52]}
+\newcommand{\DSensTeamDOne}{+1.48 [+1.11, +1.83]}
+\newcommand{\DSensPatrolDOne}{+0.63 [+0.29, +0.96]}
+\newcommand{\DSensDiscTDTwo}{+2.19 [+1.76, +2.60]}
+\newcommand{\DSensTeamDTwo}{+1.22 [+0.88, +1.53]}
+\newcommand{\DSensPatrolDTwo}{+0.83 [+0.53, +1.15]}
+\newcommand{\DSensDiscTDFour}{+2.33 [+1.93, +2.72]}
+\newcommand{\DSensTeamDFour}{+1.19 [+0.87, +1.50]}
+\newcommand{\DSensPatrolDFour}{+0.77 [+0.42, +1.10]}
+\newcommand{\NSensLvlNom}{11.63}
+\newcommand{\NSensSwNom}{86.8}
+\newcommand{\NSensLvlKOne}{10.38}
+\newcommand{\NSensSwKOne}{93.4}
+\newcommand{\NSensLvlKTwo}{9.59}
+\newcommand{\NSensSwKTwo}{96.9}
+\newcommand{\NSensLvlKFour}{7.72}
+\newcommand{\NSensSwKFour}{98.3}
+\newcommand{\NSensLvlDOne}{11.32}
+\newcommand{\NSensSwDOne}{89.4}
+\newcommand{\NSensLvlDTwo}{11.28}
+\newcommand{\NSensSwDTwo}{85.7}
+\newcommand{\NSensLvlDFour}{11.17}
+\newcommand{\NSensSwDFour}{82.0}
+\newcommand{\NCbbaContrasts}{72}
+\newcommand{\NCbbaSigPos}{0}
+\newcommand{\NCbbaSigNeg}{61}
+\newcommand{\DCbbaBest}{-0.04 [-0.34, +0.28]}
+\newcommand{\NCbbaBestCfg}{Local, bundle 3, 20-step + disc., patrol, static pop-ups}
+\newcommand{\NCbbaLThreeMinusOneMin}{-1.34}
+\newcommand{\NCbbaLThreeMinusOneMax}{+0.35}
+\newcommand{\NChTwentyRtbOn}{8.95}
+\newcommand{\NChTwentyRtbRep}{29.0}
+\newcommand{\NChTwentyRtbSw}{39.4}
+\newcommand{\NChTwentyRtbAb}{3.8}
+\newcommand{\NChTwentyRtbRe}{8.5}
+\newcommand{\NChTenRtbOn}{8.95}
+\newcommand{\NChTenRtbRep}{32.3}
+\newcommand{\NChTenRtbSw}{41.9}
+\newcommand{\NChTenRtbAb}{4.6}
+\newcommand{\NChTenRtbRe}{9.4}
+\newcommand{\NChFiveRtbOn}{8.85}
+\newcommand{\NChFiveRtbRep}{43.8}
+\newcommand{\NChFiveRtbSw}{46.9}
+\newcommand{\NChFiveRtbAb}{6.9}
+\newcommand{\NChFiveRtbRe}{14.5}
+\newcommand{\NChTwoRtbOn}{8.12}
+\newcommand{\NChTwoRtbRep}{82.8}
+\newcommand{\NChTwoRtbSw}{55.7}
+\newcommand{\NChTwoRtbAb}{13.2}
+\newcommand{\NChTwoRtbRe}{28.4}
+\newcommand{\NChEveryRtbOn}{6.47}
+\newcommand{\NChEveryRtbRep}{150.0}
+\newcommand{\NChEveryRtbSw}{70.0}
+\newcommand{\NChEveryRtbAb}{22.2}
+\newcommand{\NChEveryRtbRe}{53.3}
+\newcommand{\NChTwentyPatOn}{10.24}
+\newcommand{\NChTwentyPatRep}{29.0}
+\newcommand{\NChTwentyPatSw}{38.4}
+\newcommand{\NChTwentyPatAb}{4.0}
+\newcommand{\NChTwentyPatRe}{8.2}
+\newcommand{\NChTenPatOn}{10.23}
+\newcommand{\NChTenPatRep}{32.3}
+\newcommand{\NChTenPatSw}{40.6}
+\newcommand{\NChTenPatAb}{4.7}
+\newcommand{\NChTenPatRe}{9.1}
+\newcommand{\NChFivePatOn}{10.10}
+\newcommand{\NChFivePatRep}{43.8}
+\newcommand{\NChFivePatSw}{45.2}
+\newcommand{\NChFivePatAb}{7.2}
+\newcommand{\NChFivePatRe}{13.9}
+\newcommand{\NChTwoPatOn}{9.56}
+\newcommand{\NChTwoPatRep}{82.8}
+\newcommand{\NChTwoPatSw}{53.5}
+\newcommand{\NChTwoPatAb}{14.2}
+\newcommand{\NChTwoPatRe}{27.5}
+\newcommand{\NChEveryPatOn}{8.04}
+\newcommand{\NChEveryPatRep}{150.0}
+\newcommand{\NChEveryPatSw}{66.8}
+\newcommand{\NChEveryPatAb}{25.5}
+\newcommand{\NChEveryPatRe}{52.1}
+\newcommand{\DChAbEvery}{+18.39 [+17.52, +19.24]}
+\newcommand{\DChReEvery}{+44.73 [+43.10, +46.32]}
+\newcommand{\NChCorr}{0.02}
+\newcommand{\NCommitContrasts}{16}
+\newcommand{\NCommitDetMin}{+0.94}
+\newcommand{\NCommitDetMax}{+3.43}
+\newcommand{\NCommitDetSig}{10}
+\newcommand{\NCommitDetN}{10}
+\newcommand{\NCommitEvery}{9.90}
+\newcommand{\NCommitTwenty}{10.06}
+\newcommand{\DCommitEveryVsTwenty}{+0.95 [+0.62, +1.27]}
+\newcommand{\NCommitEveryAb}{5.0}
+\newcommand{\NCommitBest}{11.54}
+\newcommand{\DCommitAttnLocalTwenty}{+0.83 [+0.38, +1.29]}
+\newcommand{\DCommitAttnLocalDisc}{-2.87 [-3.44, -2.31]}
+\newcommand{\DCommitAttnLocalEvery}{-5.36 [-5.87, -4.86]}
+\newcommand{\DCommitAttnGlobalTwenty}{+0.87 [+0.46, +1.29]}
+\newcommand{\DCommitAttnGlobalDisc}{+1.11 [+0.64, +1.57]}
+\newcommand{\DCommitAttnGlobalEvery}{-0.20 [-0.68, +0.27]}
 \newcommand{\DDiscLegacyReset}{+2.48 [+2.13, +2.82]}
 \newcommand{\DUrgLegacyReset}{-0.26 [-0.51, +0.00]}

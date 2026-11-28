@@ -240,6 +240,8 @@ MILP upper bound & %s & 100\%% \\
         mac(nm, f"{100 * shares[key]:.0f}\\%")
     mac("NDetGlobTwenty", f2(mean(dg, case, "Global-Hungarian|S20+E|rtb")))
     mac("NDetGlobEvery", f2(mean(dg, case, "Global-Hungarian|A|rtb")))
+    mac("NDetLocTwenty", f2(mean(dg, case, "Local-Hungarian|S20+E|rtb")))
+    mac("NDetLocEvery", f2(mean(dg, case, "Local-Hungarian|A|rtb")))
     m, lo, hi, _ = diff(dg, case, "Local-Hungarian|S20+E+D|rtb", "Local-Hungarian|S20+E|rtb")
     mac("DDetDisc", ci(m, lo, hi))
     m, lo, hi, _ = diff(dg, case, "Local-Hungarian|S20+E|patrol", "Local-Hungarian|S20+E|rtb")
@@ -386,6 +388,295 @@ Scenario & Picture & Hung. & RH & $\Delta$ [95\%% CI] & Bound \\
     write("tab_rh.tex", body)
 
 
+WORD = {1: "One", 2: "Two", 3: "Three", 4: "Four"}
+
+
+def table_sens(rk, rl):
+    """Robustness of the lever ranking to a re-tasking stall (k steps) and team fusion latency."""
+    C = "WPS_attn"
+
+    def key(m, r, i, k=0, d=0):
+        return f"{m}|{r}|{i}" + (f"|k{k}|d{d}" if (k or d) else "")
+
+    def src(k, d):
+        return rl if d else rk
+
+    conds = [("nominal", 0, 0)] + [(f"$k{{=}}{k}$", k, 0) for k in (1, 2, 4)] + \
+            [(f"$d{{=}}{d}$", 0, d) for d in (1, 2, 4)]
+    cols = []
+    res = {}
+    for lab, k, d in conds:
+        row = {}
+        # discovery trigger (RTB), local and team picture
+        if not d:
+            a = vals(rk, C, key("Local-Hungarian", "S20+E+D", "rtb", k))
+            b = vals(rk, C, key("Local-Hungarian", "S20+E", "rtb", k))
+            row["discL"] = (a, b)
+        a = vals(src(k, d), C, key("Team-Hungarian", "S20+E+D", "rtb", k, d))
+        b = vals(src(k, d), C, key("Team-Hungarian", "S20+E", "rtb", k, d))
+        row["discT"] = (a, b)
+        # team vs local picture (discovery, RTB); local is unaffected by fusion latency
+        a = vals(src(k, d), C, key("Team-Hungarian", "S20+E+D", "rtb", k, d))
+        b = vals(rk, C, key("Local-Hungarian", "S20+E+D", "rtb", k))
+        row["team"] = (a, b)
+        # patrol vs RTB (team, discovery)
+        a = vals(src(k, d), C, key("Team-Hungarian", "S20+E+D", "patrol", k, d))
+        b = vals(src(k, d), C, key("Team-Hungarian", "S20+E+D", "rtb", k, d))
+        row["patrol"] = (a, b)
+        lvl = vals(src(k, d), C, key("Team-Hungarian", "S20+E+D", "patrol", k, d))
+        rs = vals(src(k, d), C, key("Team-Hungarian", "S20+E+D", "patrol", k, d), "n_task_switches")
+        row["_lvl"] = (np.mean(list(lvl.values())), np.mean(list(rs.values())))
+        for c, v in row.items():
+            if c.startswith("_"):
+                continue
+            a, b = v
+            sd = sorted(set(a) & set(b))
+            dd = np.array([a[x] - b[x] for x in sd])
+            res[(lab, c)] = (*paired_boot(dd), signflip_p(dd))
+        cols.append((lab, k, d, row["_lvl"]))
+    keys = list(res)
+    adj = dict(zip(keys, holm(np.array([res[x][3] for x in keys]))))
+    lines = []
+    for lab, k, d, (lvl, sw) in cols:
+        cells = []
+        for c in ("discL", "discT", "team", "patrol"):
+            if (lab, c) not in res:
+                cells.append("--")
+                continue
+            m, lo, hi, _ = res[(lab, c)]
+            cells.append(f"${m:+.2f}$" + ("$^{*}$" if adj[(lab, c)] < 0.05 else r"$^{\phantom{*}}$"))
+        lines.append(f"{lab} & " + " & ".join(cells) + f" & {f2(lvl)} & {f1(sw)} \\\\")
+        if lab == "nominal" or lab == "$k{=}4$":
+            lines.append("\\midrule")
+    n_sig = sum(1 for x in keys if adj[x] < 0.05 and res[x][0] > 0)
+    n_neg = sum(1 for x in keys if adj[x] < 0.05 and res[x][0] < 0)
+    mac("NSensContrasts", str(len(keys)))
+    mac("NSensSigPos", str(n_sig))
+    mac("NSensSigNeg", str(n_neg))
+    for c, tag in (("discL", "DiscL"), ("discT", "DiscT"), ("team", "Team"), ("patrol", "Patrol")):
+        ms = [res[(lab, c)][0] for lab, *_ in cols if (lab, c) in res]
+        mac(f"NSens{tag}Min", f"{min(ms):+.2f}")
+        mac(f"NSens{tag}Max", f"{max(ms):+.2f}")
+    for lab, k, d in conds:
+        tag = "Nom" if lab == "nominal" else (f"K{WORD[k]}" if k else f"D{WORD[d]}")
+        for c, t2 in (("discL", "DiscL"), ("discT", "DiscT"), ("team", "Team"), ("patrol", "Patrol")):
+            if (lab, c) in res:
+                m, lo, hi, _ = res[(lab, c)]
+                mac(f"DSens{t2}{tag}", ci(m, lo, hi))
+    for lab, k, d, (lvl, sw) in cols:
+        tag = "Nom" if lab == "nominal" else (f"K{WORD[k]}" if k else f"D{WORD[d]}")
+        mac(f"NSensLvl{tag}", f2(lvl))
+        mac(f"NSensSw{tag}", f1(sw))
+    body = r"""\begin{table}[t]
+\centering
+\caption{Robustness of the levers (multi-front, $N{=}200$, paired by seed): on-time difference for
+the discovery trigger (20-step + disc.\ vs 20-step, RTB) under the local and team pictures, the team
+vs the local picture (20-step + disc., RTB), and patrol vs RTB (team, 20-step + disc.), when a
+re-tasked UAV holds position for $k$ steps or the team picture lags by $d$ steps. Last columns:
+on-time and reassignments per episode for team, 20-step + disc., patrol. $^{*}$: Holm-adjusted
+$p<0.05$ over %d contrasts.}
+\label{tab:sens}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{Discovery} & Team vs & Patrol vs & On- & Re- \\
+Condition & Local & Team & local & RTB & time & assign. \\
+\midrule
+__ROWS__
+\bottomrule
+\end{tabular}
+\end{table}
+"""
+    body = body.replace("%d contrasts", f"{len(keys)} contrasts").replace("__ROWS__", "\n".join(lines))
+    write("tab_sens.tex", body)
+
+
+def table_cbba(g, dg, cb):
+    """Time-extended CBBA (bundles of 1-3, clock-correct arrival times) vs Hungarian matching."""
+    conds = [(r, i) for r in ("S20+E", "S20+E+D") for i in ("rtb", "patrol")]
+    cases = [("WPS_attn", g, "Multi-front"), ("WPS_attn_det", dg, "Static pop-ups")]
+    res = {}
+    for case, base, _ in cases:
+        for info in ("Local", "Team", "Global"):
+            for L in (1, 2, 3):
+                for r, i in conds:
+                    a = {s_: float(x["n_on_time"]) for s_, x in cb[(case, f"{info}-CBBA-L{L}|{r}|{i}")].items()}
+                    b = vals(base, case, f"{info}-Hungarian|{r}|{i}")
+                    common = sorted(set(a) & set(b))
+                    d = np.array([a[x] - b[x] for x in common])
+                    res[(case, info, L, r, i)] = (*paired_boot(d), signflip_p(d),
+                                                  float(np.mean([a[x] for x in common])),
+                                                  float(np.mean([b[x] for x in common])))
+    keys = list(res)
+    adj = dict(zip(keys, holm(np.array([res[k][3] for k in keys]))))
+    show = ("S20+E+D", "patrol")
+    rows = []
+    for case, base, lab in cases:
+        for info in ("Local", "Team", "Global"):
+            cells = []
+            for L in (1, 2, 3):
+                m, lo, hi, p, mc, mh = res[(case, info, L, *show)]
+                mark = ""
+                if adj[(case, info, L, *show)] < 0.05:
+                    mark = "$^{+}$" if m > 0 else "$^{-}$"
+                cells.append(f"{f2(mc)}{mark}")
+            mh = res[(case, info, 1, *show)][5]
+            rows.append(f"{lab if info == 'Local' else ''} & {info} & {f2(mh)} & " + " & ".join(cells) + r" \\")
+        if case == "WPS_attn":
+            rows.append(r"\midrule")
+    pos = sum(1 for k in keys if adj[k] < 0.05 and res[k][0] > 0)
+    neg = sum(1 for k in keys if adj[k] < 0.05 and res[k][0] < 0)
+    mac("NCbbaContrasts", str(len(keys)))
+    mac("NCbbaSigPos", str(pos))
+    mac("NCbbaSigNeg", str(neg))
+    best = max(keys, key=lambda k: res[k][0])
+    mac("DCbbaBest", ci(*res[best][:3]))
+    mac("NCbbaBestCfg", f"{best[1]}, bundle {best[2]}, {POL[best[3]]}, "
+        f"{'patrol' if best[4] == 'patrol' else 'RTB'}, "
+        f"{'static pop-ups' if best[0] == 'WPS_attn_det' else 'multi-front'}")
+    # does a longer bundle help CBBA itself? L3 vs L1 at matched conditions
+    d31 = []
+    for case, _, _ in cases:
+        for info in ("Local", "Team", "Global"):
+            for r, i in conds:
+                a = {s_: float(x["n_on_time"]) for s_, x in cb[(case, f"{info}-CBBA-L3|{r}|{i}")].items()}
+                b = {s_: float(x["n_on_time"]) for s_, x in cb[(case, f"{info}-CBBA-L1|{r}|{i}")].items()}
+                d31.append(np.mean([a[x] - b[x] for x in sorted(set(a) & set(b))]))
+    mac("NCbbaLThreeMinusOneMin", f"{min(d31):+.2f}")
+    mac("NCbbaLThreeMinusOneMax", f"{max(d31):+.2f}")
+    body = r"""\begin{table}[t]
+\centering
+\caption{Time-extended CBBA with bundles of $L$ tasks (clock-correct arrival times and deadline
+test, first bundle element executed) versus Hungarian matching at matched information model,
+replanning (20-step + disc.) and posture (patrol): on-time completions per episode, $N{=}200$.
+$^{+}$/$^{-}$: significantly better/worse than Hungarian (Holm over __N__ contrasts: 2 scenarios
+$\times$ 3 pictures $\times$ 3 bundle lengths $\times$ 2 replanning policies $\times$ 2 postures).}
+\label{tab:cbba}
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{llcccc}
+\toprule
+Scenario & Picture & Hung. & $L{=}1$ & $L{=}2$ & $L{=}3$ \\
+\midrule
+__ROWS__
+\bottomrule
+\end{tabular}
+\end{table}
+"""
+    write("tab_cbba.tex", body.replace("__N__", str(len(keys))).replace("__ROWS__", "\n".join(rows)))
+
+
+def churn_numbers(ch):
+    """Mechanism of the every-step penalty on static pop-ups: commitments broken at replans."""
+    C = "WPS_attn_det"
+    for idle, it in (("rtb", "Rtb"), ("patrol", "Pat")):
+        for rp, tag in (("S20+E", "Twenty"), ("S10+E", "Ten"), ("S5+E", "Five"), ("S2+E", "Two"),
+                        ("A", "Every")):
+            k = f"Global-Hungarian|{rp}|{idle}"
+            mac(f"NCh{tag}{it}On", f2(mean(ch, C, k)))
+            mac(f"NCh{tag}{it}Rep", f1(mean(ch, C, k, "replans")))
+            mac(f"NCh{tag}{it}Sw", f1(mean(ch, C, k, "n_task_switches")))
+            mac(f"NCh{tag}{it}Ab", f1(mean(ch, C, k, "n_abandoned")))
+            mac(f"NCh{tag}{it}Re", f1(mean(ch, C, k, "n_dropped_enroute")))
+    m, lo, hi, _ = diff(ch, C, "Global-Hungarian|A|rtb", "Global-Hungarian|S20+E|rtb", "n_abandoned")
+    mac("DChAbEvery", ci(m, lo, hi))
+    m, lo, hi, _ = diff(ch, C, "Global-Hungarian|A|rtb", "Global-Hungarian|S20+E|rtb", "n_dropped_enroute")
+    mac("DChReEvery", ci(m, lo, hi))
+    # across seeds: on-time deficit of every-step vs broken commitments (abandoned + redirected)
+    a_on = vals(ch, C, "Global-Hungarian|A|rtb")
+    b_on = vals(ch, C, "Global-Hungarian|S20+E|rtb")
+    a_br = {s_: v + vals(ch, C, "Global-Hungarian|A|rtb", "n_dropped_enroute")[s_]
+            for s_, v in vals(ch, C, "Global-Hungarian|A|rtb", "n_abandoned").items()}
+    b_br = {s_: v + vals(ch, C, "Global-Hungarian|S20+E|rtb", "n_dropped_enroute")[s_]
+            for s_, v in vals(ch, C, "Global-Hungarian|S20+E|rtb", "n_abandoned").items()}
+    sd = sorted(set(a_on) & set(b_on))
+    x = np.array([a_br[i] - b_br[i] for i in sd])
+    y = np.array([a_on[i] - b_on[i] for i in sd])
+    mac("NChCorr", f"{np.corrcoef(x, y)[0, 1]:.2f}")
+
+
+def table_commit(ch, cm, g, ca):
+    """Causal test of the churn mechanism: matching that never breaks a commitment."""
+    res, order = {}, []
+    det = [("S20+E", "20-step"), ("S5+E", "5-step"), ("S2+E", "2-step"), ("A", "every step"),
+           ("S20+E+D", "20-step + disc.")]
+    for rp, lab in det:
+        for idle in ("rtb", "patrol"):
+            a = vals(cm, "WPS_attn_det", f"Global-HungarianCommit|{rp}|{idle}")
+            b = vals(ch, "WPS_attn_det", f"Global-Hungarian|{rp}|{idle}")
+            k = ("det", rp, idle)
+            sd = sorted(set(a) & set(b))
+            d = np.array([a[x] - b[x] for x in sd])
+            res[k] = (*paired_boot(d), signflip_p(d), np.mean([a[x] for x in sd]), np.mean([b[x] for x in sd]))
+    for info in ("Local", "Global"):
+        for rp in ("S20+E", "S20+E+D", "A"):
+            a = vals(ca, "WPS_attn", f"{info}-HungarianCommit|{rp}|rtb")
+            b = vals(g, "WPS_attn", f"{info}-Hungarian|{rp}|rtb")
+            k = ("attn", info, rp)
+            sd = sorted(set(a) & set(b))
+            d = np.array([a[x] - b[x] for x in sd])
+            res[k] = (*paired_boot(d), signflip_p(d), np.mean([a[x] for x in sd]), np.mean([b[x] for x in sd]))
+    keys = list(res)
+    adj = dict(zip(keys, holm(np.array([res[k][3] for k in keys]))))
+
+    def cell(k):
+        m, lo, hi, p, mc, mp = res[k]
+        st = "$^{*}$" if adj[k] < 0.05 else ""
+        return f"{f2(mp)} & {f2(mc)} & ${m:+.2f}${st}"
+
+    rows = []
+    for rp, lab in det:
+        rows.append(f"{lab} & " + cell(("det", rp, "rtb")) + " & " + cell(("det", rp, "patrol")) + r" \\")
+    body_det = "\n".join(rows)
+    rows = []
+    for rp, lab in (("S20+E", "20-step"), ("S20+E+D", "20-step + disc."), ("A", "every step")):
+        rows.append(f"{lab} & " + cell(("attn", "Local", rp)) + " & " + cell(("attn", "Global", rp)) + r" \\")
+    body_attn = "\n".join(rows)
+    dd = [res[k][0] for k in keys if k[0] == "det"]
+    mac("NCommitContrasts", str(len(keys)))
+    mac("NCommitDetMin", f"{min(dd):+.2f}")
+    mac("NCommitDetMax", f"{max(dd):+.2f}")
+    mac("NCommitDetSig", str(sum(1 for k in keys if k[0] == "det" and adj[k] < 0.05 and res[k][0] > 0)))
+    mac("NCommitDetN", str(sum(1 for k in keys if k[0] == "det")))
+    mac("NCommitEvery", f2(res[("det", "A", "rtb")][4]))
+    mac("NCommitTwenty", f2(res[("det", "S20+E", "rtb")][4]))
+    a = vals(cm, "WPS_attn_det", "Global-HungarianCommit|A|rtb")
+    b = vals(ch, "WPS_attn_det", "Global-Hungarian|S20+E|rtb")
+    sd = sorted(set(a) & set(b))
+    mac("DCommitEveryVsTwenty", ci(*paired_boot(np.array([a[x] - b[x] for x in sd]))))
+    mac("NCommitEveryAb", f1(mean(cm, "WPS_attn_det", "Global-HungarianCommit|A|rtb", "n_abandoned")))
+    best = max((k for k in keys if k[0] == "det"), key=lambda k: res[k][4])
+    mac("NCommitBest", f2(res[best][4]))
+    for info in ("Local", "Global"):
+        for rp, tag in (("S20+E", "Twenty"), ("S20+E+D", "Disc"), ("A", "Every")):
+            m, lo, hi, *_ = res[("attn", info, rp)]
+            mac(f"DCommitAttn{info}{tag}", ci(m, lo, hi))
+    body = r"""\begin{table}[t]
+\centering
+\caption{Commitment-keeping matching (UAVs en route to or serving an open task keep it; only
+uncommitted UAVs are matched) versus plain Hungarian matching: on-time completions per episode,
+$N{=}200$, paired by seed. $^{*}$: Holm-adjusted $p<0.05$ over __N__ contrasts.}
+\label{tab:commit}
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lcccccc}
+\toprule
+\multicolumn{7}{l}{\emph{Static pop-ups, full information}} \\
+ & \multicolumn{3}{c}{RTB} & \multicolumn{3}{c}{Patrol} \\
+Replanning & plain & keep & $\Delta$ & plain & keep & $\Delta$ \\
+\midrule
+__DET__
+\midrule
+\multicolumn{7}{l}{\emph{Multi-front, RTB}} \\
+ & \multicolumn{3}{c}{Local} & \multicolumn{3}{c}{Global} \\
+\midrule
+__ATTN__
+\bottomrule
+\end{tabular}
+\end{table}
+"""
+    write("tab_commit.tex", body.replace("__N__", str(len(keys))).replace("__DET__", body_det)
+          .replace("__ATTN__", body_attn))
+
+
 def legacy_numbers():
     """Legacy-reset grid: confirms the main conclusions do not hinge on the reset fix."""
     g = load(os.path.join(RES, "attn_grid_resetlegacy.csv"))
@@ -409,6 +700,18 @@ def main():
     rhp = os.path.join(RES, "rh_grid.csv")
     if os.path.exists(rhp):
         table_rh(g, dg, do, load(rhp))
+    sk, sl = os.path.join(RES, "sens_retask.csv"), os.path.join(RES, "sens_latency.csv")
+    if os.path.exists(sk) and os.path.exists(sl):
+        table_sens(load(sk), load(sl))
+    cp = os.path.join(RES, "cbba_grid.csv")
+    if os.path.exists(cp):
+        table_cbba(g, dg, load(cp))
+    chp = os.path.join(RES, "churn_det.csv")
+    if os.path.exists(chp):
+        churn_numbers(load(chp))
+    cmp_, cap_ = os.path.join(RES, "churn_commit.csv"), os.path.join(RES, "churn_commit_attn.csv")
+    if os.path.exists(cmp_) and os.path.exists(cap_) and os.path.exists(chp):
+        table_commit(load(chp), load(cmp_), g, load(cap_))
     legacy_numbers()
     lines = ["% Auto-generated by experiments/taes/make_tables.py -- do not edit by hand."]
     for k, v in MACROS.items():

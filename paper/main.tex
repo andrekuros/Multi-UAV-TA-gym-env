@@ -34,8 +34,9 @@
 \begin{abstract}
 Multi-UAV strike, intercept, and reconnaissance tasks that appear during a mission must be served inside hard time windows, yet each vehicle usually knows only what its own sensors or a delayed cue have revealed.
 Most studies of this problem compare allocation algorithms; we ask instead which mission-management levers actually determine how many perishable tasks are served on time.
-In an open simulator with heterogeneous fighters and reconnaissance UAVs, moving threats, pop-up targets, and attrition, we vary the information model (per-vehicle, fused team picture, full information), the replanning policy (periodic, event-driven, discovery-triggered, every step), the posture of idle vehicles (return to base or area patrol), the allocator (Hungarian matching, consensus-based bundle auction, performance impact, urgency cost shaping, deadline-feasibility masking), and the fleet size, with common random numbers, 200 test seeds per configuration, and multiplicity-corrected paired tests.
-Replanning when any vehicle detects a new task raises on-time completions by \DDisc{} per episode and matches every-step replanning with about a quarter of the replans; fusing detections into a team picture adds \DTeam{}; none of the \NAllocContrasts{} allocator and cost-shaping contrasts is a significant improvement.
+In an open simulator with heterogeneous fighters and reconnaissance UAVs, moving threats, pop-up targets, and attrition, we vary the information model (per-vehicle, fused team picture, full information), the replanning policy (periodic, event-driven, discovery-triggered, every step), the posture of idle vehicles (return to base or area patrol), the allocator (Hungarian matching, consensus-based bundle auctions with bundles of one to three tasks, performance impact, urgency cost shaping, deadline-feasibility masking), and the fleet size, with common random numbers, 200 test seeds per configuration, and multiplicity-corrected paired tests.
+Replanning when any vehicle detects a new task raises on-time completions by \DDisc{} per episode and matches every-step replanning with about a quarter of the replans; fusing detections into a team picture adds \DTeam{}; no allocator, cost-shaping, or bundle-auction contrast is a significant improvement, and the ranking holds under a re-tasking stall and fusion latency of up to four steps.
+Replanning more often loses value when it adds no information because it breaks commitments: keeping them removes the loss on static pop-ups.
 On a variant with static pop-ups we compute an exact mixed-integer upper bound: full-information matching reaches \SGlobBest{} of it and replayed offline routes \SReplay{}.
 An online rolling-horizon routing planner over the currently known tasks improves on matching in all \NRHDetContrasts{} matched static-pop-up conditions (by \NRHDetMin{} to \NRHDetMax{} completions) but reaches only \SRHBest{} of the bound, and is not reliably better than matching against pursuing threats; the remaining headroom requires anticipating where tasks will appear.
 \end{abstract}
@@ -56,6 +57,7 @@ The literature on this regime has mostly asked which allocation algorithm to run
 Algorithms, however, sit inside a mission-management loop with other design decisions that are rarely varied: what each vehicle is allowed to know, \emph{when} the assignment is recomputed, and \emph{where} idle vehicles wait.
 The dynamic vehicle routing literature has long recognized that waiting and repositioning strategies and the degree of dynamism shape performance~\cite{larsen2002partially,mitrovic2004waiting,ichoua2006exploiting,bullo2011dvr}, and cooperative-UAV studies have described the tension between search and response~\cite{jin2003search,jin2006balancing}.
 What is missing is a controlled comparison that holds the allocator fixed, varies these levers one at a time on identical scenario realizations, and measures the result against a provable ceiling.
+This is a systems-engineering question about the command-and-control (C2) tasking loop rather than an algorithmic one: a mission designer chooses sensors and data links, a replanning doctrine, and a posture for idle vehicles, and needs to know which of these choices bound performance before investing in a better allocator.
 
 This paper provides that comparison.
 We study a windowed pop-up mission (Section~\ref{sec:problem}) in an open simulator (Section~\ref{sec:sim}) and treat the information model, the replanning policy, the idle posture, the allocator, and the fleet size as experimental factors (Section~\ref{sec:design}).
@@ -64,17 +66,18 @@ We address five research questions:
   \item \textbf{RQ1 (information):} how much do sensing radius, cueing delay, and fusion of detections matter?
   \item \textbf{RQ2 (replanning):} how should replanning be triggered, and at what reassignment cost?
   \item \textbf{RQ3 (posture and fleet):} do idle vehicles that patrol, or a larger fleet, change outcomes?
-  \item \textbf{RQ4 (allocator):} does the choice of allocator or cost shaping matter once RQ1--RQ3 are controlled?
+  \item \textbf{RQ4 (allocator):} does the choice of single-assignment allocator or cost shaping matter once RQ1--RQ3 are controlled, and does sequencing several tasks per vehicle in a bundle auction change that?
   \item \textbf{RQ5 (headroom):} how far are online policies from what is achievable at all, and does routing over the known tasks close the gap?
 \end{itemize}
 
 The contributions are:
 \begin{enumerate}
-  \item A factorial, paired evaluation of information, replanning, posture, allocator, and fleet levers with common random numbers, 200 test seeds per configuration, and Holm-corrected paired tests (Sections~\ref{sec:design}--\ref{sec:results}).
-  \item Evidence that the replanning trigger and the information model dominate the allocator: discovery-triggered replanning and a fused team picture each change on-time completions by more than any allocator or cost-shaping alternative, none of which is significantly better than Hungarian matching (Section~\ref{sec:results}).
-  \item An exact mixed-integer upper bound on on-time completions, constructed as a relaxation of the simulator and validated by replaying its routes, which shows that even full-information online matching reaches less than half of the achievable value (Section~\ref{sec:bound}).
+  \item A C2 systems view of dynamic allocation in which the information model, the replanning trigger, and the idle posture are design parameters of the tasking loop alongside the allocator, evaluated in a factorial, paired design with common random numbers, 200 test seeds per configuration, and Holm-corrected tests (Sections~\ref{sec:design}--\ref{sec:results}).
+  \item Evidence that the replanning trigger and the information model dominate the allocator: discovery-triggered replanning and a fused team picture each change on-time completions by more than any single-assignment allocator, cost-shaping alternative, or time-extended bundle auction, none of which is significantly better than Hungarian matching (Section~\ref{sec:results}).
+  \item An exact mixed-integer upper bound on on-time completions, constructed as a relaxation of the simulator and validated by replaying its routes, which shows that even full-information online matching reaches less than half of the achievable value (Section~\ref{sec:bound}), and a causal account of why replanning more often can lose value: broken commitments grow with replanning frequency, and commitment-keeping matching removes the loss where the picture is complete but not where detections arrive late (Section~\ref{sec:results}).
   \item An online rolling-horizon routing planner built on the same model, which improves on matching where tasks are static but not against pursuing threats, and which isolates anticipation of future tasks---not routing over known ones---as the source of the remaining headroom (Section~\ref{sec:rh}).
-  \item An open simulator, scenario registry, harness, and per-episode results, together with three evaluation pitfalls we found and corrected---unequal replanning cadence across methods, outcome randomness that de-pairs ``paired'' comparisons, and service progress lost on re-assignment (Section~\ref{sec:fidelity}).
+  \item Robustness of the ranking of the levers to a re-tasking cost and to fusion latency (Section~\ref{sec:sens}).
+  \item An open simulator, scenario registry, harness, episode recorder and renderer, and per-episode results, together with three evaluation pitfalls we found and corrected---unequal replanning cadence across methods, outcome randomness that de-pairs ``paired'' comparisons, and service progress lost on re-assignment (Section~\ref{sec:fidelity}).
 \end{enumerate}
 
 % =====================================================================================
@@ -103,7 +106,7 @@ We operationalize them as three information models available to the same allocat
 
 \textbf{Learning for assignment.}
 Learned heuristics for combinatorial problems~\cite{khalil2017learning,kool2019attention,bengio2021ml4co}, often attention-based~\cite{vaswani2017attention}, are an active alternative to hand-designed allocators.
-We include cost shaping of the assignment edges as the representative of this family; our protocol follows recommendations on seeds and statistical reporting from the reinforcement-learning literature~\cite{henderson2018matters,agarwal2021precipice}.
+We do not train learned allocators; we evaluate hand-designed shaping of the assignment edges, the quantity a learned edge scorer would replace, and our protocol follows recommendations on seeds and statistical reporting from the reinforcement-learning literature~\cite{henderson2018matters,agarwal2021precipice}.
 
 % =====================================================================================
 \section{Problem Formulation}
@@ -141,13 +144,14 @@ Matching is repeated over residual demand until no assignable pair remains, and 
 \subsection{Replanning policy and idle posture}
 A replanning policy decides \emph{when} \eqref{eq:match} is solved.
 We consider periodic triggers on a fixed clock ($k$-step), periodic triggers $k$ steps after the previous replan (\emph{since-last}), event triggers (task spawn, UAV failure), \emph{discovery} triggers (some $\Kat$ grew since the previous step), and replanning every step.
-An idle UAV either returns to base (RTB) or patrols its cell of an area partition (patrol), which changes what it can detect.
+An idle UAV either returns to base (RTB) or patrols (patrol), which changes what it can detect.
+For patrol, the area is divided at mission start into a $C\times R$ grid with $C=\lceil\sqrt{N\,W/H}\rceil$ and $R=\lceil N/C\rceil$ for $N$ UAVs in a $W\times H$ area ($5\times3$ cells for 12 UAVs); UAV $k$ (by index, regardless of type) owns cell $k$ and, whenever idle, flies a rectangular loop through four waypoints at $\pm0.3$ of the cell width and height around the cell centre, resuming the loop where it left it; the partition is not recomputed after losses.
 
 % =====================================================================================
 \section{Simulation Environment}
 \label{sec:sim}
 \subsection{Simulator and scenario}
-The simulator is a PettingZoo~\cite{terry2021pettingzoo} parallel environment with geometry routines in Rust, released with this paper~\cite{multi_uav_ta_gym}; Fig.~\ref{fig:framework} shows the evaluation pipeline.
+The simulator is a PettingZoo~\cite{terry2021pettingzoo} parallel environment with geometry routines in Rust, released with this paper~\cite{multi_uav_ta_gym}.
 An episode recorder stores ground truth, every UAV's known-task set, assignments, and window outcomes at each step, and a renderer draws any information picture of a recorded instant as a vector figure or an animation (Fig.~\ref{fig:snapshot}).
 The area is $1200\times700$ units with a single base; episodes last $H{=}150$ steps.
 The primary scenario (\emph{multi-front}) has 12 UAVs: four F1 fighters (speed 40), two F2 fighters (30), four R1 reconnaissance (10), and two R2 reconnaissance (16).
@@ -169,12 +173,7 @@ Dashed frames are tasks absent from that picture; the ring around a windowed tas
 \label{fig:snapshot}
 \end{figure*}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{figures/fig_taes_framework.pdf}
-\caption{Evaluation pipeline. A seed fixes the scenario through common-random-number streams; the information model, replanning policy, allocator, and idle posture are experimental factors; the spawn script of each seed feeds the clairvoyant benchmarks and the exact MILP bound.}
-\label{fig:framework}
-\end{figure}
+% Pipeline diagram (fig_taes_framework) moved to the supplementary material for length.
 
 \subsection{Simulator fidelity and fair comparison}
 \label{sec:fidelity}
@@ -200,23 +199,16 @@ With the legacy settings, the harness reproduces the original code seed-for-seed
 \label{sec:methods}
 \subsection{Allocators}
 \textbf{Hungarian}: problem~\eqref{eq:match} solved by the rectangular shortest-augmenting-path algorithm~\cite{crouse2016assignment} in SciPy~\cite{virtanen2020scipy}.
-\textbf{CBBA}: consensus-based bundle auction with bundle length one~\cite{choi2009cbba}, run centrally on the same visibility sets.
+\textbf{CBBA}: consensus-based bundle auction~\cite{choi2009cbba}, run centrally on the same visibility sets; in Tables~\ref{tab:main}--\ref{tab:contrasts} with bundle length one and path times measured from each vehicle's last commitment.
+\textbf{CBBA-$L$} (time-extended): bundles of up to $L\in\{1,2,3\}$ tasks built by marginal-score insertion along each vehicle's path, with arrival times on the simulator clock and a penalty on any task whose window would be missed, in the spirit of CBBA with time windows~\cite{ponda2010cbbatw}; the first bundle element is executed and bundles are re-auctioned at the next replan.
 \textbf{PI}: performance-impact task inclusion and removal with a deadline penalty~\cite{zhao2016pi}.
-\textbf{Urgency-Pair}: Hungarian with edge costs reshaped by $-\mathrm{clip}(0.5u_j + 0.3\sigma_j - 0.4\|p_a-p_j\|/L,\pm0.35)$, where $\sigma_j$ is one minus the fraction of UAVs that know $j$; it represents hand-designed cost shaping and, in preliminary experiments, matched learned attention, MLP, and graph-network edge scorers trained by imitation.
+\textbf{Urgency-Pair}: Hungarian with edge costs reshaped by $-\mathrm{clip}(0.5u_j + 0.3\sigma_j - 0.4\|p_a-p_j\|/L,\pm0.35)$, where $\sigma_j$ is one minus the fraction of UAVs that know $j$ (hand-designed cost shaping).
 \textbf{Deadline mask}: Hungarian with edges removed when $t+\lceil(\|p_a-p_j\|-e_a)/v_a\rceil+s_j > D_j$ ($e_a$ the engagement range for intercepts, zero otherwise).
 
 \subsection{Benchmarks with knowledge of the future}
 \textbf{Clairvoyant heuristic}: knows the seed's complete spawn script (time, type, position of every future pop-up), uses Global information with the deadline mask, replans every step, and sends UAVs left idle by the matching to the spawn points of pop-ups appearing within 30 steps (one UAV per pop-up, Hungarian on distance, capability-feasible).
 It is an anticipatory heuristic, not an optimum.
 \textbf{MILP route replay}: executes in the simulator the routes of a conservative version of the bound model below (integer travel steps, one extra step per service pass, one-step deadline margin), pre-positioning each UAV at its next pop-up and assigning it at release.
-
-\subsection{Rolling-horizon routing}
-\label{sec:rhmethod}
-The rolling-horizon planner (RH) solves, at every replanning instant, the conservative version of the orienteering model of Section~\ref{sec:boundmodel} over the windowed tasks that are open and visible under the information model; it has no knowledge of future pop-ups or failures.
-Each UAV starts its route from its current position, or---if it is servicing a task---from that task at the time the service ends; residual requirements account for passes already under way, and each task may be served only by UAVs that see it under the information model.
-Intercepts are modeled as requiring two distinct fighters (the simulator's requirement), with travel ending within engagement range, partial credit per fighter, and a small penalty (0.01 per step, chosen on validation seeds) on delayed service start, because a pursuing threat's state degrades while it is unserved.
-Only the first leg of each route is executed; UAVs without a route are matched by Hungarian to the remaining tasks, static tasks included; a small bonus for keeping a UAV's current task limits churn.
-HiGHS~\cite{huangfu2018highs} solves each instance with a 1~s limit (mean \NRHSolveMean{}~ms, maximum \NRHSolveMax{}~s, \NRHSolves{} solves per episode on average).
 
 \subsection{Exact upper bound}
 \label{sec:boundmodel}
@@ -234,9 +226,28 @@ With travel lower bound $\theta^a_{ij}=\max(\|p_i-p_j\|-v_a,0)/v_a$:
 & \tau_{aj} + s_j\big(1+(n_{aj}-1)u_{aj}\big) \le \min(D_j, F_a). \label{eq:win}
 \end{align}
 Constraint~\eqref{eq:cap} lets passes by different UAVs accumulate without synchronization; \eqref{eq:flow} defines one route per UAV; \eqref{eq:seq}--\eqref{eq:win} enforce travel and windows.
+With $\underline{\tau}_{aj}=\max(r_j,\theta^a_{0j})$ and $\overline{\tau}_{aj}=\min(D_j,F_a)-s_j$ the bounds of $\tau_{aj}$ in~\eqref{eq:win}, the constant in~\eqref{eq:seq} is $M_{ij}=\overline{\tau}_{ai}+n_{ai}s_i+\theta^a_{ij}-\underline{\tau}_{aj}$, the smallest value that leaves $\tau_{aj}$ unconstrained when $x^a_{ij}=0$; arcs with $\underline{\tau}_{ai}+s_i+\theta^a_{ij}>\overline{\tau}_{aj}$ are not created, and $x^a_{j,\mathrm{end}}$ closes each route.
 The model is a relaxation because it drops static tasks, uses a travel-time lower bound, allows waiting at a pop-up's location before its release (perfect foresight), ignores sensing, communication, and assignment latency, and allows unsynchronized accumulation of capability.
 Hence its optimum---or HiGHS's dual bound~\cite{huangfu2018highs} if a time limit is reached---upper-bounds the on-time count of every policy on that seed.
 All \NDetSeeds{} test instances were solved to proven optimality within \NBoundSecsMax{}~s.
+
+\subsection{Rolling-horizon routing}
+\label{sec:rhmethod}
+The rolling-horizon planner (RH) solves, at every replanning instant, the conservative version of the orienteering model of Section~\ref{sec:boundmodel} over the windowed tasks that are open and visible under the information model; it has no knowledge of future pop-ups or failures.
+Each UAV starts its route from its current position, or---if it is servicing a task---from that task at the time the service ends; residual requirements account for passes already under way, and each task may be served only by UAVs that see it under the information model.
+Formally, RH solves \eqref{eq:obj}--\eqref{eq:win} at time $t$ with these changes.
+(i)~Release $r_j=t$; node~0 of UAV $a$ is its position with ready time $t$, or, if it is servicing task $i$, $p_i$ with ready time $t$ plus the remaining service; $\underline{\tau}_{aj}$ uses the ready time.
+(ii)~Residual requirement: \eqref{eq:cap} becomes $\rho_j z_j\le\sum_a\big(\min(c_{a,k_j},\rho_j)y_{aj}+(\rho_j-c_{a,k_j})u_{aj}\big)$ with $\rho_j$ the requirement not covered by passes under way, and $y_{aj}=0$ unless $j\in\mathcal{K}_{a,t}$ (under the information model).
+(iii)~Conservative timing, as in the replay model: $\theta^a_{ij}=\lceil d^a_{ij}/v_a\rceil$, $s_j\to s_j+1$, $D_j\to D_j-1$.
+(iv)~Intercepts: the simulator requires two fighters, so $c_{a,k_j}=1$ for each eligible fighter, $\rho_j=2$ minus fighters already engaged, $n_{aj}=1$ (distinct fighters), $s_j=0$ before the margin of~(iii), $z_j\in[0,1]$ continuous (partial credit, since each interceptor raises the engagement success probability), and $d^a_{ij}=\max(\|p_i-p_j\|-e_a,0)$ with $e_a$ the engagement range ($d^a_{ij}=\|p_i-p_j\|$ otherwise).
+(v)~Objective:
+\begin{align}
+\max\ & \textstyle\sum_j z_j-\sum_{j\in\mathcal{J}_{\mathrm{Int}}}\frac{\epsilon}{\rho_j}\sum_a\tau_{aj}+\kappa\sum_{(a,j)\in\mathcal{C}_t}y_{aj} \nonumber\\
+& \textstyle-\delta\sum_{a,j}(y_{aj}+u_{aj})-\eta\sum_{a,j}\tau_{aj}, \label{eq:rhobj}
+\end{align}
+where $\epsilon=0.01$ per step (chosen on validation seeds 5000--5029) penalizes delayed intercepts, because a pursuing threat's state degrades while it is unserved; $\mathcal{C}_t$ are the current assignments, kept with bonus $\kappa=2{\cdot}10^{-3}$ against churn; and $\delta=10^{-3}$, $\eta=10^{-6}$ are tie-breaks against redundant passes and late starts (also used by the replay model).
+Only the first leg of each route is executed; UAVs without a route are matched by Hungarian to the remaining tasks, static tasks included.
+HiGHS~\cite{huangfu2018highs} solves each instance with a 1~s limit (mean \NRHSolveMean{}~ms, maximum \NRHSolveMax{}~s, \NRHSolves{} solves per episode on average).
 
 % =====================================================================================
 \section{Experimental Design}
@@ -245,6 +256,9 @@ All \NDetSeeds{} test instances were solved to proven optimality within \NBoundS
 On the multi-front scenario we cross seven methods (Hungarian under Local, Team, and Global information; Urgency-Pair; deadline mask; CBBA; PI) with five replanning policies (20-step since-last with events, the legacy baseline; 15-step clock with events, the legacy hybrid cadence; 5-step clock with events; 20-step since-last with events and discovery; every step) and two idle postures (RTB, patrol).
 Sweeps vary the sensing radius $R\in\{60,90,150,250\}$ without sharing, the team cueing delay $d\in\{0,6,12,18\}$ with sharing and no local sensing, and the fleet size $\{12,18,24\}$ at fixed mission load.
 The static-pop-up scenario repeats the information, replanning, and posture factors and adds the clairvoyant benchmarks and the bound.
+CBBA-$L$ and RH are run on both scenarios under the three pictures, 20-step replanning with and without discovery, and both postures.
+\textbf{Robustness.}
+Point-mass vehicles re-task for free and the team picture fuses instantly, so we re-run the multi-front Local and Team Hungarian configurations (20-step with and without discovery, RTB and patrol) with two stressors: a re-tasking stall, in which a UAV whose commanded target changes holds position for $k\in\{1,2,4\}$ steps (a stand-in for turn radius and hand-over; one F1 step is 40 units, so $k{=}4$ forgoes 160 units of travel per redirect), and a fusion latency, in which each UAV's own detections are current but the others' enter its picture $d\in\{1,2,4\}$ steps late.
 
 \textbf{Seeds and pairing.}
 Every configuration is run on the same 200 test seeds (0--199); seeds 5000--5199 are reserved for validation and seeds $\ge$100\,000 for training, so no model selection touches test seeds.
@@ -262,19 +276,25 @@ We report on-time completions rather than a weighted score: the earlier composit
 \input{tables/tab_main.tex}
 
 \subsection{RQ2: When to replan}
-Table~\ref{tab:main} and Fig.~\ref{fig:pareto} show the effect of the replanning policy for each information model.
+Table~\ref{tab:main} shows the effect of the replanning policy for each information model.
 With per-vehicle information, the legacy 20-step baseline completes \NBase{} tasks on time.
 Moving to a 15-step clock gives \NLocFifteen{}; replanning every step gives \NLocEvery{}.
 Adding a discovery trigger to the 20-step policy gives \NLocDisc{} (\DDisc{}), statistically indistinguishable from every-step replanning (\DDiscVsEvery{}) while using \NReplDisc{} instead of \NReplEvery{} replans and \NSwDisc{} instead of \NSwEvery{} reassignments per episode.
 Under local sensing a task becomes actionable only when someone detects it; a clock-driven policy then leaves the detected task idle until the next tick, which consumes a large fraction of a 22-step window.
-Replanning is not monotone in value, however: with full information on the static-pop-up scenario, every-step replanning completes \NDetGlobEvery{} tasks against \NDetGlobTwenty{} for the 20-step policy, because constant re-tasking abandons partially served tasks and stretches routes.
+Replanning is not monotone in value, however: with full information on the static-pop-up scenario, every-step replanning completes \NDetGlobEvery{} tasks against \NDetGlobTwenty{} for the 20-step policy.
+The mechanism is myopic re-optimization of commitments.
+Each replan solves~\eqref{eq:match} afresh from current positions, and a vehicle's stake in its current task is only its edge cost, so small changes in geometry flip the matching.
+Counting, at each replan, vehicles whose task is still open but no longer theirs, every-step replanning abandons \NChEveryRtbAb{} services in progress and redirects \NChEveryRtbRe{} vehicles en route per episode, against \NChTwentyRtbAb{} and \NChTwentyRtbRe{} with the 20-step policy; with 10-, 5-, and 2-step clocks the redirects are \NChTenRtbRe{}, \NChFiveRtbRe{}, and \NChTwoRtbRe{}, and on-time completions \NChTenRtbOn{}, \NChFiveRtbOn{}, and \NChTwoRtbOn{}.
+An abandoned service loses its progress and a redirected vehicle loses the travel already flown.
+The count alone does not predict the loss of a given seed ($r{=}\NChCorr{}$ between the per-seed excess of broken commitments and the on-time deficit), so we test the mechanism directly: \emph{commitment-keeping} matching lets a UAV en route to, or serving, an open task keep it and matches only uncommitted UAVs to the tasks nobody covers (Table~\ref{tab:commit}).
+It removes the every-step penalty (\NCommitEvery{} completions, \DCommitEveryVsTwenty{} against plain 20-step matching) and is significantly better than plain matching in all \NCommitDetN{} static-pop-up conditions, by \NCommitDetMin{} to \NCommitDetMax{}.
+On the multi-front scenario the same churn is outweighed by the value of reacting at once to threats found late inside short windows, which is why every-step replanning helps there; on static pop-ups the churn dominates under every picture (e.g., \NDetLocEvery{} versus \NDetLocTwenty{} for the local picture).
+Accordingly, keeping commitments helps on the multi-front scenario with full information (\DCommitAttnGlobalDisc{} with discovery) but is costly under the local picture once replanning reacts to detections (\DCommitAttnLocalDisc{} with discovery, \DCommitAttnLocalEvery{} every step), because vehicles locked to earlier tasks cannot answer threats found late.
+Whether a replan may break commitments is therefore part of the replanning policy, and the right choice depends on how much the picture changes between replans.
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=0.82\textwidth]{figures/fig_taes_pareto.pdf}
-\caption{Multi-front scenario: on-time completions against replans per episode (left) and reassignments per episode (right) for the five replanning policies (labels shown for the local picture) under three information models; idle UAVs return to base. Discovery-triggered replanning reaches the every-step value at about a quarter of the replans.}
-\label{fig:pareto}
-\end{figure*}
+\input{tables/tab_commit.tex}
+
+% Replans/reassignments figure (fig_taes_pareto) moved to the supplementary material for length.
 
 \subsection{RQ1: Information}
 Holding the replanning policy fixed, fusing all detections into a team picture adds \DTeam{} on-time completions (discovery-triggered, RTB), and full information adds another \DGlobTeam{} (Table~\ref{tab:contrasts}).
@@ -296,6 +316,10 @@ Table~\ref{tab:contrasts} isolates single changes at matched replanning policy a
 Across all \NAllocContrasts{} allocator and shaping contrasts (four alternatives $\times$ five replanning policies $\times$ two postures), none is a significant improvement over Hungarian matching after Holm correction; \NAllocSigNeg{} are significant degradations, all for CBBA or PI.
 Urgency-Pair, which in the legacy harness appeared to gain \DConfounded{} completions, is indistinguishable from plain Hungarian matching at every matched cadence.
 The deadline-feasibility mask is also neutral: misses occur mainly because tasks are unknown or found late, not because the matching commits to infeasible pairs.
+Sequencing several tasks per vehicle in the auction does not change this (Table~\ref{tab:cbba}): time-extended CBBA is never significantly better than Hungarian matching in \NCbbaContrasts{} matched contrasts and significantly worse in \NCbbaSigNeg{}, and longer bundles change its own result by \NCbbaLThreeMinusOneMin{} to \NCbbaLThreeMinusOneMax{} completions.
+Greedy bundle construction commits vehicles to sequences built on a picture that changes before the sequence is flown; exact routing (Section~\ref{sec:rh}) is the only sequencing method that helps, and only against static tasks.
+
+\input{tables/tab_cbba.tex}
 Decision times per replan are below 3~ms for all allocators (Hungarian 0.16~ms, Urgency-Pair 0.50~ms, CBBA 0.98~ms, PI 2.61~ms), so computation is not the binding constraint.
 
 \subsection{RQ3: Idle posture and fleet size}
@@ -325,19 +349,31 @@ Table~\ref{tab:rh} compares RH with Hungarian matching at identical information,
 On static pop-ups RH is significantly better in all \NRHDetContrasts{} matched conditions, by \NRHDetMin{} to \NRHDetMax{} on-time completions, with fewer reassignments (\NRHSwDet{} versus \NHSwDet{} per episode, full information, discovery, patrol); its best configuration (\NRHBestDetCfg{}) completes \NRHBestDet{} tasks, \SRHBest{} of the bound against \SGlobBest{} for the best matching configuration.
 Sequencing tasks per vehicle thus recovers part of the headroom, but only a small part: replayed offline routes reach \SReplay{}, and the clairvoyant matching heuristic, which knows the future but does not route, reaches \SClair{}.
 The difference between RH and the replayed routes is the value of knowing \emph{where and when} tasks will appear.
+Part of RH's advantage over plain matching is stability rather than sequencing: commitment-keeping matching (Table~\ref{tab:commit}) reaches \NCommitBest{} at best, close to RH's \NRHBestDet{}.
 On the multi-front scenario RH is not reliably better than matching (\NRHSigPosAttn{} of \NRHAttnContrasts{} contrasts significant, effects \NRHAttnMin{} to \NRHAttnMax{}): it helps with clock-driven replanning (e.g., \DRHAttnGlobalTwentyPatrol{} with full information, 20-step, patrol) but not once discovery triggers are used, because intercept targets move and react to the vehicles, so planned sequences go stale between replans.
 
 \input{tables/tab_rh.tex}
+
+\subsection{Robustness to re-tasking cost and fusion latency}
+\label{sec:sens}
+Table~\ref{tab:sens} repeats the lever contrasts when re-tasking costs time and the team picture lags; all \NSensContrasts{} contrasts remain significantly positive.
+A re-tasking stall lowers every configuration---team picture, discovery, and patrol fall from \NSensLvlNom{} to \NSensLvlKFour{} completions at $k{=}4$---and shrinks the gains without reordering them.
+The discovery trigger keeps \NSensDiscLMin{} to \NSensDiscLMax{} completions under the local picture even though it raises reassignments: a newly detected task is served at once instead of at the next clock tick, and that saving exceeds the stall per redirect.
+The team-picture advantage is the most sensitive lever (\DSensTeamKFour{} at $k{=}4$), because fused detections invite more redirections.
+Fusion latency up to four steps costs little (\NSensLvlDFour{} completions at $d{=}4$), leaves the discovery gain intact (\DSensDiscTDFour{}), and reduces the team-picture advantage to \DSensTeamDFour{}.
+
+\input{tables/tab_sens.tex}
 
 % =====================================================================================
 \section{Discussion}
 \label{sec:discussion}
 \textbf{Implications for C2.}
-For time-critical tasking with an incomplete picture, the results rank the levers in the order a mission planner can act on them.
+For time-critical tasking with an incomplete picture, the results rank the levers in the order a mission planner can act on them, and the ranking survives a re-tasking stall of up to four steps and a fusion latency of up to four steps (Section~\ref{sec:sens}).
 First, close the loop between detection and tasking: a re-allocation triggered by any new detection is worth more than any change of allocator we tested, and it costs fewer reassignments than replanning on a fast clock.
 Second, fuse detections into a shared picture and shorten cueing delay; at the delays studied, cueing latency dominates sensor reach.
 Third, decide where idle vehicles wait: an area-partition patrol turns spare airframes into detection, and without it a larger fleet adds little.
-Allocator refinements, including hand-designed and learned cost shaping, come last.
+Fourth, set the re-tasking authority of a replan: with a complete picture, replans should not break commitments, whereas with late detections they must be allowed to.
+Allocator refinements, bundle auctions, and hand-designed cost shaping come last.
 
 \textbf{Headroom.}
 The bound shows that this ranking is not the end of the story.
@@ -351,10 +387,11 @@ Two of the three pitfalls in Section~\ref{sec:fidelity}---unequal replanning cad
 We recommend that studies of dynamic allocation report the replanning policy of every method, use common random numbers, and compare against a bound or an offline reference, in line with broader guidance on reproducible evaluation~\cite{henderson2018matters,agarwal2021precipice}.
 
 \textbf{Limitations.}
-Results are from simulation with point-mass kinematics, a single base, and idealized communication: the team picture fuses detections instantaneously, and decentralized consensus over limited links~\cite{johnson2011acbba,raja2021communication,cao2025communication} is not modeled.
+Results are from simulation with point-mass kinematics and a single base.
+Turn radius, hand-over, and link delay enter only through the re-tasking stall and the fusion latency of Section~\ref{sec:sens}, which preserve the ranking of the levers but not their absolute levels; acceleration limits, endurance, bandwidth, message loss, and decentralized consensus over limited links~\cite{johnson2011acbba,raja2021communication,cao2025communication} are not modeled.
 The exact bound covers the static-pop-up scenario only, because intercepts of pursuing threats with stochastic engagements do not admit a policy-independent offline instance.
-CBBA is run with bundle length one and without the time-window extension of~\cite{ponda2010cbbatw}.
-Learned edge scorers were evaluated only in preliminary experiments; we report hand-designed shaping as their representative.
+CBBA-$L$ is a centralized bundle auction with clock-correct arrival times and a deadline test, not a decentralized implementation of CBBA with time windows~\cite{ponda2010cbbatw}.
+We do not evaluate learned allocators; whether a learned edge scorer trained on the best classical policy changes the ranking is left open.
 RH uses a 1~s solve limit, an approximate intercept model, and one tuned weight (selected on validation seeds); a faster or more accurate threat model could change its multi-front result.
 Arrival rate and window length were fixed per scenario.
 
@@ -362,7 +399,8 @@ Arrival rate and window length were fixed per scenario.
 \section{Conclusion}
 \label{sec:conclusion}
 In multi-UAV allocation of perishable tasks with an incomplete picture, the decisive design choices are when the assignment is recomputed, what the allocator is allowed to know, and where idle vehicles wait.
-Discovery-triggered replanning, a fused team picture, and patrolling idle vehicles each change on-time completions more than any allocator or cost-shaping alternative we tested, none of which improves on Hungarian matching at matched conditions.
+Discovery-triggered replanning, a fused team picture, and patrolling idle vehicles each change on-time completions more than any single-assignment allocator, cost-shaping alternative, or time-extended bundle auction we tested, none of which improves on Hungarian matching at matched conditions; the ranking holds under a re-tasking stall and fusion latency.
+Replanning more often helps only while it brings new information; otherwise it breaks commitments, and keeping them recovers the loss.
 An exact upper bound shows that even full-information online matching achieves less than half of what offline routing achieves; online rolling-horizon routing over the known tasks recovers only a small part of that gap, which locates the remaining headroom in anticipating where and when tasks will appear.
 The simulator, harness, per-episode results, and bound are released to support evaluations of such methods under common random numbers and matched replanning.
 

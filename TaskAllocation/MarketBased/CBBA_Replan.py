@@ -20,7 +20,9 @@ class CBBAReplan:
     allocating once at the beginning of the episode.
     """
 
-    def __init__(self, agents, tasks, max_coord, seed: int = 0, replan_interval: int = 20):
+    def __init__(self, agents, tasks, max_coord, seed: int = 0, replan_interval: int = 20,
+                 time_aware: bool = False):
+        self.time_aware = bool(time_aware)
         self.max_coord = max_coord
         self.seed = seed
         self.replan_interval = max(1, int(replan_interval))
@@ -57,6 +59,7 @@ class CBBAReplan:
         self.n_replans += 1
         # Fresh CBBA instance keeps bids coherent with current open task set
         self._cbba = CBBA(agents, tasks, self.max_coord, seed=self.seed + self.n_replans)
+        self._cbba.time_origin = float(time_step) if self.time_aware else None
         return self._cbba.allocate_tasks(
             agents,
             tasks,
