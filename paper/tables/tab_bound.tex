@@ -1,0 +1,25 @@
+\begin{table}[t]
+\centering
+\caption{Static-pop-up scenario: on-time completions and share of the exact MILP upper bound
+(per-seed ratio, mean and 95\% bootstrap CI; $N{=}200$). Mean bound 23.49 of 26.6 windowed tasks.}
+\label{tab:bound}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcc}
+\toprule
+Policy & On-time & Share of bound \\
+\midrule
+Local, 20-step, RTB & 1.58 & 7\% [6, 7] \\
+Local, 20-step + disc., patrol & 4.70 & 20\% [19, 21] \\
+Local, every step, patrol & 5.21 & 22\% [21, 23] \\
+Team, 20-step + disc., patrol & 6.01 & 26\% [24, 27] \\
+Global, 20-step, RTB & 8.95 & 38\% [37, 40] \\
+Global, every step, RTB & 6.47 & 28\% [26, 29] \\
+Global, 20-step, patrol & 10.24 & 44\% [42, 45] \\
+Global + deadline mask, every step & 7.40 & 32\% [30, 33] \\
+Clairvoyant heuristic & 12.14 & 52\% [50, 53] \\
+MILP routes replayed & 21.05 & 90\% [89, 91] \\
+\midrule
+MILP upper bound & 23.49 & 100\% \\
+\bottomrule
+\end{tabular}
+\end{table}

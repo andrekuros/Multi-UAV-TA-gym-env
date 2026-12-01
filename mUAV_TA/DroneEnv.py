@@ -201,6 +201,20 @@ class MultiUAVEnv(ParallelEnv):
         self.on_time_bonus = float(getattr(self.config, "on_time_bonus", 10.0) or 0.0)
         self.dual_region_bursts = bool(getattr(self.config, "dual_region_bursts", False))
         self.share_knowledge = bool(getattr(self.config, "share_knowledge", True))
+        # TAES rework knobs (defaults reproduce the legacy behaviour)
+        # separate_outcome_rng: draw stochastic engagement outcomes from their own stream so the
+        #   scenario (threat spawns) is identical across methods for a given seed (common random numbers).
+        # idle_policy: "rtb" (legacy: idle UAVs return to base) or "patrol" (area-partition patrol loops).
+        self.separate_outcome_rng = bool(getattr(self.config, "separate_outcome_rng", False))
+        self.idle_policy = str(getattr(self.config, "idle_policy", "rtb") or "rtb")
+        # preserve_progress: re-assigning a released UAV to the task it was servicing resumes
+        #   the service timer (legacy: every allocation reset restarts service from zero).
+        self.preserve_progress = bool(getattr(self.config, "preserve_progress", False))
+        # Sensitivity options (default off): a UAV whose commanded target changes holds
+        # position for retask_delay steps (turn / hand-over cost); the fused team picture
+        # lags by fusion_latency steps (read by the planners through known_history).
+        self.retask_delay = int(getattr(self.config, "retask_delay", 0) or 0)
+        self.fusion_latency = int(getattr(self.config, "fusion_latency", 0) or 0)
         self.commit_horizon = int(getattr(self.config, "commit_horizon", 0) or 0)
         self.reassign_penalty = float(getattr(self.config, "reassign_penalty", 0.0) or 0.0)
         self.escort_enabled = bool(getattr(self.config, "escort_enabled", False))
@@ -220,6 +234,8 @@ class MultiUAVEnv(ParallelEnv):
         self._next_threat_id = 0
         self.n_reallocations = 0
         self.n_task_switches = 0
+        import collections as _c
+        self.known_history = _c.deque(maxlen=16)
         self.n_arrivals = 0
         self._pending_reset = False
         self.agent_known_tasks = {}  # agent_name -> set of task ids
@@ -533,9 +549,15 @@ class MultiUAVEnv(ParallelEnv):
 
         #print("Call reset_seed :", self._seed)
         self.rndAgentGen = random.Random(self._seed)
+        self.spawn_log = []
         self.rndObsGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))
         self.rndTgtGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))        
         self.rndMissionGen = random.Random(self.rndAgentGen.randint(0, MAX_INT))
+        # Outcome stream derived without consuming rndAgentGen, so scenario draws stay unchanged.
+        if self.separate_outcome_rng:
+            self.rndOutcomeGen = random.Random((int(self._seed) * 2654435761 + 97) % MAX_INT)
+        else:
+            self.rndOutcomeGen = self.rndAgentGen
         #print("Seed:",self._seed)
         #print (self.rndAgentGen.random(),self.rndObsGen.random(),self.rndTgtGen.random())
                                 
@@ -551,6 +573,8 @@ class MultiUAVEnv(ParallelEnv):
         self.F_Reward = 0
         self.n_reallocations = 0
         self.n_task_switches = 0
+        import collections as _c
+        self.known_history = _c.deque(maxlen=16)
         self.n_arrivals = 0
         self._pending_reset = False
         self.agent_known_tasks = {}
@@ -609,6 +633,7 @@ class MultiUAVEnv(ParallelEnv):
                                                 self) 
                 self.agents_obj[agent_id] = agent 
                 agent.max_speed = agent.max_speed / self.simulation_frame_rate * 0.02            
+                agent.preserve_progress = self.preserve_progress
                 self.agent_by_name[agent.name] = agent #Agent.name is a nique name with type letter and order inside type
         
                                
@@ -921,7 +946,10 @@ class MultiUAVEnv(ParallelEnv):
                                 distance_reward += self.calculate_agent_expected_reward(agent)                                                  
                                                                                                 
                                 #Agent state as doing task
-                                if agent.state != 1 and agent.state != -1: 
+                                if agent.state != 1 and agent.state != -1 and not (
+                                    self.preserve_progress and agent.state == 2 and agent.task_start >= 0
+                                    and agent.tasks and agent.tasks[0] is task
+                                ):
                                     agent.state = 1
 
                                 if (
@@ -979,6 +1007,13 @@ class MultiUAVEnv(ParallelEnv):
                         #print("Fail:" , agent.id, agent.fail_event )
                         #print(self.agents_obj[agent.id].tasks)
                         continue
+
+                    # Re-tasking: optional stall when the commanded target changes.
+                    cur_tid = agent.tasks[0].id if len(agent.tasks) > 0 else 0
+                    prev_tid = getattr(agent, "_prev_target", None)
+                    if prev_tid is not None and cur_tid != prev_tid:
+                        if cur_tid != 0 and self.retask_delay > 0:
+                            agent._stall_until = self.time_steps + self.retask_delay
                     
                     movement = np.array([0,0])
                     avoid_vector = np.array([0,0]) 
@@ -989,7 +1024,9 @@ class MultiUAVEnv(ParallelEnv):
                         # back to base. It stays available: if the allocator hands it a new
                         # task, allocate() switches it to state 1 and it diverts to the task.
                         idle_task = len(agent.tasks) == 0 or agent.tasks[0].id == 0
-                        if idle_task and np.linalg.norm(agent.position - self.bases[0]) > agent.max_speed + 5:
+                        if idle_task and (self.idle_policy == "patrol" or getattr(agent, "_goto", None) is not None):
+                            agent.state = 4
+                        elif idle_task and np.linalg.norm(agent.position - self.bases[0]) > agent.max_speed + 5:
                             agent.state = 3                                     
                 
                     #------------------- HAS TASK ------------------#                                                                                
@@ -1111,6 +1148,8 @@ class MultiUAVEnv(ParallelEnv):
 
 
                     #----------------RETURNING BASE (NO TASK)--------------------
+                    if agent.state == 3 and getattr(agent, "_goto", None) is not None:
+                        agent.state = 4
                     if agent.state == 3:
                                                                 
                         if np.linalg.norm(agent.position - self.bases[0]) < agent.max_speed + 5:
@@ -1120,7 +1159,35 @@ class MultiUAVEnv(ParallelEnv):
                             avoid_vector = core_sim.SimCore.avoid_obstacles(agent.position.tolist(), obs_array, movement.tolist())
                             avoid_vector = np.array(avoid_vector)
                                                                                                                         
+                    #----------------PATROL (IDLE, idle_policy="patrol")--------------
+                    if agent.state == 4:
+                        idle_task = len(agent.tasks) == 0 or agent.tasks[0].id == 0
+                        if not idle_task:
+                            agent.state = 1
+                        elif getattr(agent, "_goto", None) is not None:
+                            # Planner-controlled pre-positioning: fly to the waypoint and hold.
+                            gap = np.asarray(agent._goto, dtype=float) - agent.position
+                            if np.linalg.norm(gap) > agent.max_speed:
+                                movement = EnvUtils.norm_vector(gap)
+                            else:
+                                agent.position = np.asarray(agent._goto, dtype=float).copy()
+                                movement = np.zeros(2)
+                            avoid_vector = np.zeros(2)
+                        elif self.idle_policy != "patrol":
+                            agent.state = 3
+                            movement = np.zeros(2)
+                            avoid_vector = np.zeros(2)
+                        else:
+                            wp = self._patrol_waypoint(agent)
+                            if np.linalg.norm(wp - agent.position) < agent.max_speed + 1:
+                                agent._patrol_idx = getattr(agent, "_patrol_idx", 0) + 1
+                                wp = self._patrol_waypoint(agent)
+                            movement = EnvUtils.norm_vector(wp - agent.position)
+                            avoid_vector = np.zeros(2)
+
                     movement = EnvUtils.norm_vector(movement + avoid_vector) * agent.max_speed
+                    if getattr(agent, "_stall_until", -1) > self.time_steps:
+                        movement = np.zeros(2)
                                                                                 
                     agent.position = agent.position + movement 
 
@@ -1128,6 +1195,10 @@ class MultiUAVEnv(ParallelEnv):
 
                     self.exporter.add_drone_state(self.time_steps, agent) 
          
+            for _ag in self.agents_obj:
+                _tk = _ag.tasks[0] if len(_ag.tasks) > 0 else None
+                _ag._prev_target = _tk.id if _tk is not None else 0
+            self.known_history.append({k: set(v) for k, v in self.agent_known_tasks.items()})
             self.all_agent_positions = np.vstack([agent.position for agent in self.agents_obj])
                                        
             self.agent_directions = [ direction for direction in (self.all_agent_positions - self.previous_agents_positions)]            
@@ -1451,6 +1522,8 @@ class MultiUAVEnv(ParallelEnv):
                     if len(agent.tasks) > 0:
                         agent.re_eval = True
                         agent.last_task = agent.tasks[0]
+                        serving = agent.state == 2 and agent.tasks[0].id != 0 and agent.task_start >= 0
+                        agent._released_start = agent.task_start if serving else -1
                     
                     agent.desallocateAll()
                     available_agents.add(agent.typeIdx)
@@ -1490,10 +1563,17 @@ class MultiUAVEnv(ParallelEnv):
 
     def _register_dynamic_task(self, task):
         """Apply hard window + delayed/local reveal for a newly created pop-up task."""
+        # Scenario script: what spawned, where and when (policy-independent under CRN).
+        self.spawn_log.append({
+            "t": int(self.time_steps), "id": int(task.id), "type": str(task.type),
+            "x": float(task.position[0]), "y": float(task.position[1]),
+        })
         if self.hard_windows and getattr(task, "hard_deadline", None) is None:
             task.hard_deadline = self.time_steps + self.window_length
             task.task_window = (self.time_steps, task.hard_deadline)
             self.n_windowed_tasks += 1
+        if getattr(task, "hard_deadline", None) is not None:
+            self.spawn_log[-1]["deadline"] = int(task.hard_deadline)
         # Delayed global reveal, then local sensing can discover earlier for nearby agents
         if self.threat_delay > 0 or self.sense_radius > 0:
             reveal_t = self.time_steps + max(self.threat_delay, 0)
@@ -1578,6 +1658,19 @@ class MultiUAVEnv(ParallelEnv):
             return
         idle = sum(1 for a in live if (not a.tasks) or a.tasks[0].id == 0)
         self._idle_reserve_steps += idle
+
+    def _patrol_waypoint(self, agent):
+        """Area-partition patrol: agent k loops a square inside grid cell k (cells tile the map)."""
+        n = max(len(self.agents_obj), 1)
+        cols = int(np.ceil(np.sqrt(n * self.area_width / max(self.area_height, 1.0))))
+        rows = int(np.ceil(n / max(cols, 1)))
+        k = self.agents_obj.index(agent) if agent in self.agents_obj else 0
+        cw, ch = self.area_width / cols, self.area_height / rows
+        cx, cy = (k % cols + 0.5) * cw, (k // cols + 0.5) * ch
+        hx, hy = 0.3 * cw, 0.3 * ch
+        loop = [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+        dx, dy = loop[getattr(agent, "_patrol_idx", 0) % 4]
+        return np.array([cx + dx, cy + dy], dtype=float)
 
     def known_tasks_for(self, agent_name=None):
         """Tasks visible to one agent, or union of team knowledge if agent_name is None."""
@@ -1810,7 +1903,7 @@ class MultiUAVEnv(ParallelEnv):
         neutralize_prob = avg_diff / (avg_diff + 1)  
 
        
-        rnd = self.rndAgentGen.random()
+        rnd = self.rndOutcomeGen.random()
                        
         if rnd < neutralize_prob:        
             

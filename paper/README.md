@@ -1,57 +1,38 @@
-# Paper (Overleaf / GitHub) — IEEE TAES track
+# Paper — IEEE TAES submission (branch `taes-rework`)
 
-Monorepo: [`Multi-UAV-TA-gym-env`](https://github.com/andrekuros/Multi-UAV-TA-gym-env).  
-Standalone mirror: [`Multi-UAV-TA-paper`](https://github.com/andrekuros/Multi-UAV-TA-paper).
+*When and Where to Replan: Information, Replanning Policy, and Search Posture in Multi-UAV Allocation of Perishable Tasks*
 
-## Double-blind vs camera-ready URLs
+TAES uses single-blind review: author name and repository URL are in the manuscript.
+Regular papers: $200 per printed page beyond 10 (current draft: 8 pages).
 
-- **Double-blind submission:** `main.tex` must **not** contain live GitHub URLs. Use the anonymized release sentence; keep `% CAMERA-READY: https://github.com/andrekuros/Multi-UAV-TA-gym-env` comments next to each site. Bib `@misc{multi_uav_ta_gym}` note stays “URL withheld for double-blind review.”
-- **Camera-ready:** uncomment / restore the live URL in abstract, `\thanks`, contribution 1, Sec. env, and appendix; restore the bib URL note.
+## Build
+```bash
+cd paper
+pdflatex main && bibtex main && pdflatex main && pdflatex main
+```
 
-## Locked dual thesis + enabling stack
-0. **Open WPS stack** — enabling artifact (PettingZoo env, scenario registry, visibility-masked allocator API, eval harness, optional 3D replay UI); not a co-equal scientific claim with (1)–(2).
-1. **Incomplete COP dominates.** AWACS: Local-Hungarian = Global. Sense / cueing sweeps close the Local–Global gap; oversized fleets under incomplete COP raise idle with little Local gain.
-2. **Hybrid edge shaping mitigates under the mask.** Urgency / Att / MLP / GNN beat Local on WPS_attn (CIs exclude 0); CBBA/PI do not; **Att ≈ MLP ≈ GNN ≈ Urgency**.
+## Regenerate every number, table and figure
+All numbers in the text come from `tables/numbers.tex`; tables from `tables/*.tex`.
+Never edit these by hand.
+```bash
+# 1) experiments (≈1.5 h on 2 cores; CSVs are committed under experiments/results/taes/)
+bash experiments/taes/run_all.sh
+# 2) tables + numbers, figures
+python -m experiments.taes.make_tables
+python -m experiments.taes.plot_taes
+# 3) harness identities (legacy reproduction, CRN, AWACS, bound >= replay)
+python -m pytest tests -q
+```
 
 ## Figures
-- `figures/fig_framework.png` — primary systems schematic (`python experiments/plot_framework_fig.py`)
-- `figures/fig_env_ui.png` — mid-episode 3D replay dashboard (qualitative only; not used for metrics)
-- `figures/fig_cop_sweep.png` — COP quality sweeps
+- `figures/fig_taes_framework.pdf` — evaluation pipeline
+- `figures/fig_taes_pareto.pdf` — on-time vs replans / reassignments
+- `figures/fig_taes_sweep.pdf` — sensing radius and cueing delay
+- `figures/fig_taes_bound.pdf`, `fig_taes_contrasts.pdf` — supplementary (data also in tables)
 
-## Artifacts
-- `experiments/results/WPS_ATTN_FINAL.md` — primary suite means (do not overwrite with SCALE Local)
-- `experiments/results/WPS_ATTN_AWACS.md`
-- `experiments/results/WPS_ATTN_OVERSIZED.md`
-- `experiments/results/WPS_ATTN_COP_SWEEP.md`
-- `experiments/results/WPS_ATTN_SENS.md` / `WPS_ATTN_SENS_MLP.md` — primary-suite metric-weight sensitivity (Urgency / MLP vs Local)
-- `experiments/results/WPS_ATTN_SCALE.md` — zero-shot L/XL pad-transfer (separate protocol; Att−MLP CIs include 0)
-
-## Reproduce camera-ready tables
-```bash
-# Full confirmatory + COP (long):
-#   powershell -File experiments/run_final_camera_ready.ps1
-python experiments/wps_eval.py --suite WPS_attn_COP_cue --episodes 100 \
-  --algorithms "Local-Hungarian,Urgency-Pair,Global-Hungarian" \
-  --out experiments/results/wps_attn_cop_cue.csv \
-  --episodes-out experiments/results/wps_attn_cop_cue_episodes.csv
-python experiments/summarize_final.py
-python experiments/summarize_diagnostics.py
-python experiments/summarize_cop_sweep.py
-python experiments/plot_cop_sweep.py
-python experiments/plot_framework_fig.py
-python experiments/wps_metric_sensitivity.py
-python experiments/check_paper_tex.py
-```
-
-## Replay UI (qualitative)
-```bash
-python experiments/generate_simulation_replay.py --scenario WPS_escort --seed 0
-python -m uvicorn server.api:app --host 127.0.0.1 --port 8000
-cd frontend && npx vite --host 127.0.0.1 --port 5173
-```
-Seek ~35–50% of the episode for `fig_env_ui.png` captures.
-
-## Sync
-```bash
-git subtree push --prefix=paper paper main
-```
+## Before submission (TODO)
+- Author e-mail, ORCID, affiliation details, acknowledgments (`main.tex` TODO markers).
+- Author biography/photo for the final version (TAES style).
+- Zenodo DOI for the release tag, cited in `refs.bib` (`multi_uav_ta_gym`).
+- Legacy material from the earlier draft (escort/commit suites, ContextPair training) is not part
+  of this submission; see git history before commit 12cffad.

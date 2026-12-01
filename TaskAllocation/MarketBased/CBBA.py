@@ -214,6 +214,14 @@ class CBBA:
                 actions.append((agents_dict[agent_id].name, task_list))
         return actions
 
+    def _start_time(self, agent):
+        """Time from which a path is scored. Legacy: the vehicle's next_free_time (0 when it is
+        free). Time-aware (time_origin set): max(current step, next_free_time), so arrival times
+        and the hard-deadline test are on the simulator clock."""
+        nft = float(getattr(agent, "next_free_time", 0) or 0)
+        origin = getattr(self, "time_origin", None)
+        return nft if origin is None else max(float(origin), nft)
+
     def calculate_bid(self, agent, task, path, Qs=None):
         if Qs is None:
             max_score = -np.inf
@@ -259,7 +267,7 @@ class CBBA:
     def _score_mixed_path(self, agent, path, tmp_task):
         score = 0.0
         temp_position = np.asarray(agent.position, dtype=float)
-        temp_time = float(getattr(agent, "next_free_time", 0) or 0)
+        temp_time = self._start_time(agent)
         for task in self._resolve_path_tasks(path, tmp_task):
             score += self.calculate_task_score(agent, task, temp_position, temp_time)
             dist = float(np.linalg.norm(temp_position - task.position))
@@ -272,7 +280,7 @@ class CBBA:
         # Legacy path-of-task-ids API
         score = 0.0
         temp_position = np.asarray(agent.position, dtype=float)
-        temp_time = float(getattr(agent, "next_free_time", 0) or 0)
+        temp_time = self._start_time(agent)
         for task_id in path:
             task = self.task_dict[task_id]
             score += self.calculate_task_score(agent, task, temp_position, temp_time)
@@ -308,7 +316,7 @@ class CBBA:
 
     def calculate_total_time(self, agent, path):
         temp_position = np.asarray(agent.position, dtype=float)
-        temp_time = float(getattr(agent, "next_free_time", 0) or 0)
+        temp_time = self._start_time(agent)
         speed = max(float(getattr(agent, "max_speed", 1.0) or 1.0), 1e-6)
         for key in path:
             if isinstance(key, str) and "#" in key:

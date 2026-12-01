@@ -74,6 +74,38 @@ Import Attention\* / PairCost classes from their modules (not `Hybrid/__init__.p
 
 **Classical baselines:** Local/Global Hungarian, Cap-Greedy, CBBA-Replan; for escort also Coalition-Hungarian, Local-CBBA-Coalition, Local-PI-Coalition.
 
+## TAES study harness (`experiments/taes/`, branch `taes-rework`)
+
+The TAES rework treats the **replanning policy**, **information model** and **idle posture** as explicit
+experimental factors applied identically to every allocator.
+
+| Factor | Options |
+|--------|---------|
+| Method `<Info>-<Solver>[-Feas]` | Info: `Local` (per-UAV mask), `Team` (fused C2 picture), `Global` (no mask). Solver: `Hungarian`, `CBBA`, `PI`, `UrgencyPair`, `AttContextPair`/`MLPContextPair`/`GNNContextPair` (local only). `-Feas`: drop edges that cannot finish before the hard deadline. |
+| Replan `--replan` | `P<k>` every k steps (clock), `S<k>` k steps since last replan (legacy), `E` events, `D` discovery (a UAV's known set grew), `A` every step; join with `+`, e.g. `S20+E+D`. Legacy Local/Global/CBBA/PI = `S20+E`; legacy hybrids = `P15+E`. |
+| Idle `--idle` | `rtb` (legacy: return to base) or `patrol` (area-partition patrol loops). |
+| Seeds `--split` | `test` = 0–199, `val` = 5000–5199; training uses ≥100000 (`experiments/taes/seeds.py`). |
+| CRN | On by default: engagement outcomes use a separate RNG stream so each seed's scenario is identical across methods (`--no-crn` = legacy). |
+| Progress | On by default: a UAV released by an allocation reset and re-assigned the task it was servicing resumes it (`--legacy-reset` = legacy restart-from-zero; with `--no-crn --legacy-reset` the original numbers are reproduced seed-for-seed, see `tests/`). |
+
+**Benchmarks and bound.**
+- `Oracle-Clairvoyant`: knows the seed's whole pop-up script (two-pass: a recording run, then the planned run), full information, deadline mask, and pre-positions idle UAVs at upcoming spawns. A strong heuristic, not a proof of optimality.
+- `WPS_attn_det`: WPS_attn with static pop-ups only (no moving threats / stochastic engagements), same fleet, fronts, windows, sensing and attrition.
+- `TaskAllocation/OptimizationBased/wps_bound.py`: exact MILP (multi-vehicle orienteering with time windows, multi-pass service) built as a *relaxation* of the simulator, so its optimum/dual bound upper-bounds the on-time count of any policy on `WPS_attn_det`. `Oracle-MILPReplay` executes the routes of a conservative version of the same MILP in the simulator (an achievable clairvoyant value); the CSV reports `milp_bound`.
+
+```bash
+python -m experiments.taes.run --cases WPS_attn \
+  --methods Local-Hungarian,Local-Hungarian-Feas,Team-Hungarian,Global-Hungarian,Local-UrgencyPair \
+  --replan S20+E,P15+E,S20+E+D --idle rtb,patrol --split test --n 200 \
+  --out experiments/results/taes/attn_grid.csv
+python -m experiments.taes.stats experiments/results/taes/attn_grid.csv \
+  --baseline "Local-Hungarian|S20+E|rtb" --metric n_on_time
+python -m pytest tests -q   # harness identities (AWACS, CRN, replan grammar)
+```
+
+Python 3.13: build the Rust core with `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 maturin develop --release`
+(PyO3 0.21 officially supports up to 3.12). The TAES harness does not need `tianshou`.
+
 ## Train / eval quick-start
 
 Checkpoints write to `dqn_Custom/` (gitignored). Result CSVs under `experiments/results/` are generated locally (`*.csv` gitignored).
@@ -115,6 +147,23 @@ python experiments/wps_eval.py --suite WPS_hard --episodes 100 \
 python experiments/wps_metric_sensitivity.py \
   --csv experiments/results/wps_final_eval_episodes.csv
 ```
+
+## Publication renderer (`mUAV_TA/viz/`)
+
+Records an episode with the TAES harness (ground truth, every UAV's known-task set, assignments,
+window outcomes, replan instants) and draws any information picture of any instant as a vector
+figure or an animation. Views: `global`, `team` (union of the UAV pictures), `local:<uav name>`.
+
+```bash
+python -m mUAV_TA.viz record   --case WPS_attn --method Team-Hungarian --replan S20+E+D \
+                               --idle patrol --seed 1 --out trace.json
+python -m mUAV_TA.viz snapshot trace.json --t 60 --views global,team,local:R1_agent0 --out snap.pdf
+python -m mUAV_TA.viz animate  trace.json --views global,team,local:R1_agent0 --out episode.mp4
+```
+
+From Python: `run_episode(..., trace=EpisodeRecorder())`, then `snapshot_figure(trace, t, views)`
+or `draw_frame(ax, trace, i, view)` for custom layouts. The trace is plain JSON (schema in
+`recorder.py`). Paper Fig. 1 is `experiments/taes/plot_taes.py::snapshot`.
 
 ## 3D visualization
 

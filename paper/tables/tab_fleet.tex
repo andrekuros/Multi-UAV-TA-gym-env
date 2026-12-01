@@ -1,0 +1,18 @@
+\begin{table}[t]
+\centering
+\caption{Fleet size at fixed mission load (multi-front scenario; on-time completions, $N{=}200$).
+Legacy setting: 20-step replanning, idle UAVs return to base. Revised: replanning on discovery, idle UAVs patrol.}
+\label{tab:fleet}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{Legacy (20-step, RTB)} & \multicolumn{3}{c}{Revised (disc., patrol)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Picture & 12 & 18 & 24 & 12 & 18 & 24 \\
+\midrule
+Local & 6.94 & 7.39 & 7.71 & 10.12 & 10.81 & 11.40 \\
+Team & 8.81 & 9.48 & 10.19 & 11.63 & 12.58 & 14.56 \\
+Global & 12.03 & 15.01 & 17.28 & 13.57 & 14.75 & 16.12 \\
+\bottomrule
+\end{tabular}
+\end{table}
