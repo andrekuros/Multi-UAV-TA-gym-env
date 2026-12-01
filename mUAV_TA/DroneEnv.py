@@ -1,9 +1,4 @@
-from concurrent.futures import thread
-from operator import length_hint
 from typing import List, Optional
-from ctypes import util
-from email import utils
-from pkgutil import extend_path
 import gymnasium as gym
 from gymnasium import spaces
 from gymnasium.spaces import Dict, Discrete, MultiDiscrete, Box
@@ -15,14 +10,11 @@ import math
 import socket
 import json
 
-import matplotlib.pyplot as plt
-import seaborn as sns
 #from pygame_screen_recorder import pygame_screen_recorder as pgr
 
 from pettingzoo import ParallelEnv
 from pettingzoo.utils import parallel_to_aec, wrappers
 from pettingzoo.utils.agent_selector import agent_selector
-from torch import pinverse
 
 from .DroneEnvComponents import UAV, SquareArea, Task, Obstacle, Threat
 from .MultiDroneEnvData import SceneData 
@@ -2119,6 +2111,8 @@ class MultiUAVEnv(ParallelEnv):
     
 
     def plot_metrics(self, df, n_agents, n_tasks):
+        import matplotlib.pyplot as plt  # optional plotting dependencies
+        import seaborn as sns
         # Group data by algorithm and calculate means and standard deviations
         grouped = df.groupby('Algorithm', sort = False)
         means = grouped.mean()
@@ -2157,6 +2151,8 @@ class MultiUAVEnv(ParallelEnv):
         plt.show()
     
     def plot_convergence(self,df, n_agents, n_tasks, algorithm):
+        import matplotlib.pyplot as plt  # optional plotting dependencies
+        import seaborn as sns
         
         cumulative_means = df.expanding().mean() / df.mean()
     

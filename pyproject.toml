@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "multi-uav-ta"
+version = "2.0.0"
+description = "Multi-UAV dynamic task allocation environment (PettingZoo) with an evaluation harness for information models, replanning policies and idle postures, an exact MILP bound, and a publication renderer."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "André Rossi Kuroswiski" }]
+keywords = ["UAV", "task allocation", "multi-agent", "PettingZoo", "command and control", "replanning"]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.9",          # scipy.optimize.milp (HiGHS) for the bound and rolling-horizon routing
+    "gymnasium>=0.28",
+    "pettingzoo>=1.24",
+]
+
+[project.optional-dependencies]
+viz = ["matplotlib>=3.7", "pillow>=9"]          # publication renderer, MP4 needs ffmpeg on PATH
+viewer = ["fastapi>=0.100", "uvicorn>=0.22"]    # 3D web viewer backend (server/api.py)
+plots = ["matplotlib>=3.7", "seaborn>=0.12", "pandas>=1.5"]   # legacy env plot helpers
+dev = ["pytest>=7", "matplotlib>=3.7", "pillow>=9"]
+
+[project.urls]
+Repository = "https://github.com/andrekuros/Multi-UAV-TA-gym-env"
+
+[tool.setuptools.packages.find]
+include = ["mUAV_TA*", "TaskAllocation*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]

@@ -8,8 +8,11 @@ Logs/
 .agents/
 core_sim/target/
 *.png
-!paper/figures/*.png
-implementation_plan.md
+!docs/img/*.png
 
 
-dqn_Custom/*
+*.egg-info/
+build/
+dist/
+results/
+trace.json
