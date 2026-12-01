@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Multi-UAV-TA: dynamic multi-UAV task allocation environment and evaluation framework"
+type: software
+version: 2.0.0
+date-released: 2026-12-01
+authors:
+  - family-names: Kuroswiski
+    given-names: André Rossi
+repository-code: "https://github.com/andrekuros/Multi-UAV-TA-gym-env"
+keywords:
+  - unmanned aerial vehicles
+  - task allocation
+  - command and control
+  - replanning
+  - PettingZoo

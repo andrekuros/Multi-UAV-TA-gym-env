@@ -11,10 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT))
 
-REPLAY_CANDIDATES = [
-    ROOT / "experiments" / "results" / "wps_escort_replay.json",
-    ROOT / "experiments" / "results" / "wps_commit_replay.json",
-]
+REPLAY_CANDIDATES = [ROOT / "results" / "replay.json"]
 
 
 def resolve_replay_path() -> Path:
@@ -54,7 +51,7 @@ def load_replay():
             status_code=404,
             detail=(
                 "Replay not generated. Run: "
-                "python experiments/generate_simulation_replay.py --scenario WPS_escort"
+                "python -m mUAV_TA.viz.webreplay --out results/replay.json"
             ),
         )
     with replay_path.open(encoding="utf-8") as replay_file:
@@ -63,7 +60,7 @@ def load_replay():
 
 @app.get("/api/replay")
 def get_replay():
-    """Return the deterministic WPS_commit log for browser-side playback."""
+    """Return the recorded episode log for browser-side playback."""
     return load_replay()
 
 

@@ -236,7 +236,7 @@ function App() {
       <main className="center">
         <h2>Replay unavailable</h2>
         <p>{error}</p>
-        <code>python experiments/generate_simulation_replay.py</code>
+        <code>python -m mUAV_TA.viz.webreplay --out results/replay.json</code>
       </main>
     )
   }

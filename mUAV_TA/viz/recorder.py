@@ -7,7 +7,7 @@ Local of one UAV) can be rendered afterwards without re-running the simulation.
 Usage::
 
     rec = EpisodeRecorder()
-    run_episode(case, method, replan, idle, seed, trace=rec)   # experiments.taes.run
+    run_episode(case, method, replan, idle, seed, trace=rec)   # mUAV_TA.eval.run
     rec.save("trace.json")
 
 Schema (version 1)::
@@ -124,7 +124,7 @@ def load_trace(path: str) -> Dict[str, Any]:
 
 def record(case: str, method: str, replan: str, idle: str, seed: int, **kw) -> Dict[str, Any]:
     """Run one episode with the TAES harness and return (metrics row, trace dict)."""
-    from experiments.taes.run import run_episode
+    from mUAV_TA.eval.run import run_episode
     rec = EpisodeRecorder({"case": case, "method": method, "replan": replan, "idle": idle,
                            "seed": seed})
     row = run_episode(case, method, replan, idle, seed, trace=rec, **kw)

@@ -118,7 +118,9 @@ class CBBA:
             if not remaining:
                 break
             allocation_changed = False
-            ordered_keys = list(remaining)
+            # Deterministic order before the seeded shuffle (set iteration order of string keys
+            # depends on PYTHONHASHSEED, which made 1.x CBBA results differ between processes).
+            ordered_keys = [k for k in slot_keys if k in remaining]
             self.rndGen.shuffle(ordered_keys)
             agent_order = list(live)
             self.rndGen.shuffle(agent_order)

@@ -1,31 +1,32 @@
-# Multi-UAV-TA 3D Dashboard
+# Multi-UAV-TA 3D viewer
 
-React + Vite + Three Fiber frontend for replaying deterministic WPS simulation logs streamed by the FastAPI backend.
+React + Vite + Three Fiber viewer that plays back a recorded episode served by the FastAPI
+backend in `server/api.py`. It is an interactive companion to the publication renderer
+(`python -m mUAV_TA.viz`, see [`../docs/visualization.md`](../docs/visualization.md)).
 
 ## Prerequisites
 
 - Node.js 18+
-- Python `.venv` with the repo installed and `core_sim` built
-- A replay JSON under `experiments/results/` (API prefers `wps_escort_replay.json`, then `wps_commit_replay.json`)
+- The Python package installed with the `viewer` extra (`pip install -e ".[viewer]"`) and
+  `core_sim` built (see the main [README](../README.md#installation))
 
-## Generate a replay
+## 1. Record a replay
 
-From the repo root:
-
-```bash
-python experiments/generate_simulation_replay.py --scenario WPS_escort --seed 0
-# or: --scenario WPS_commit
-```
-
-## Run
-
-**Terminal 1 — API** (`http://localhost:8000`):
+From the repository root, run any method / replanning policy / posture through the harness:
 
 ```bash
-python server/api.py
+python -m mUAV_TA.viz.webreplay --case WPS_attn --method Team-Hungarian \
+    --replan S20+E+D --idle patrol --seed 1 --out results/replay.json
 ```
 
-**Terminal 2 — Vite:**
+## 2. Serve it
+
+```bash
+python server/api.py                                # http://localhost:8000, reads results/replay.json
+UAV_REPLAY_PATH=other.json python server/api.py     # or point it at another file
+```
+
+## 3. Open the viewer
 
 ```bash
 cd frontend
@@ -33,16 +34,11 @@ npm install   # first time
 npm run dev
 ```
 
-Open the URL printed by Vite. Controls: play/pause, scrub, speed, event timeline, sensing/assignment overlays, download JSON.
+Open the URL printed by Vite. Controls: play/pause, scrubbing, speed, event timeline,
+sensing and assignment overlays, JSON download.
 
-## Project layout
+## Layout
 
-- `src/App.jsx` — scene, HUD, WebSocket / REST client
-- Backend payload schema is defined in `server/api.py`
-
-This is not a generic Vite template; keep UI changes aligned with the Multi-UAV-TA replay schema.
-
-## Related docs
-
-- Repo overview / train-eval: [`../README.md`](../README.md)
-- Architecture rules: [`../AI_DEVELOPMENT_GUIDE.md`](../AI_DEVELOPMENT_GUIDE.md)
+- `src/App.jsx`: scene, HUD and REST client.
+- The replay schema is produced by `mUAV_TA/viz/webreplay.py` (`metadata`, `events`, `frames`
+  with `agents`, `tasks`, `threats`, `decision`, `metrics`). Keep UI changes aligned with it.

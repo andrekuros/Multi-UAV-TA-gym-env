@@ -1,206 +1,142 @@
-# Multi-UAV-TA Framework (v02.0)
+# Multi-UAV-TA 2.0
 
-Open-source PettingZoo environment and hybrid task-allocation stack for heterogeneous multi-UAV Target Assignment under delayed sensing, hard time windows, and coalition escort dynamics.
+An open simulator and evaluation framework for **dynamic multi-UAV task allocation with an
+incomplete picture**: heterogeneous fighters and reconnaissance UAVs serve strike,
+reconnaissance and intercept tasks that pop up during the mission and must be served inside hard
+time windows, while each vehicle knows only what its own sensors (or a delayed cue) revealed.
 
-## Architecture
+The framework treats the C2 tasking loop as the object of study, not just the allocator:
 
-```
-mUAV_TA/          PettingZoo ParallelEnv (headless; S_WPS / S_ESC metrics)
-core_sim/         Rust (PyO3) physics: LoS, distances, obstacle avoidance
-TaskAllocation/   Classical + hybrid allocators
-experiments/      Scenario registry, train/eval, figures, replay JSON
-server/ + frontend/   FastAPI WebSocket + React/Three Fiber 3D dashboard
-```
+- **information model**: what each vehicle's planner may know (`Local`, `Team`, `Global`);
+- **replanning policy**: when the assignment is recomputed (clock, events, discovery, every step);
+- **idle posture**: where unassigned vehicles wait (return to base or area patrol);
+- **allocator**: Hungarian matching, CBBA (bundle length 1–3), performance impact, urgency
+  cost shaping, deadline masking, commitment keeping, rolling-horizon MILP routing.
 
-1. **Environment** (`mUAV_TA/DroneEnv.py`) — multi-agent state, steps, rewards, WPS/escort metrics.
-2. **Rust core** (`core_sim/`) — compiled geometry; called synchronously from Python.
-3. **Allocators** (`TaskAllocation/`) — Hungarian, CBBA, PI, Cap-Greedy, and hybrids (Att-RAH, Att-Commit, Att-Coalition).
-4. **Experiments** (`experiments/`) — canonical scenarios in `paper_scenarios.py`; train/eval scripts.
-5. **Visualization** (`server/`, `frontend/`) — decoupled replay dashboard (does not block training).
+These factors combine on identical scenario realisations (common random numbers). The results
+can be compared against an **exact MILP upper bound**, and any instant can be rendered as a
+publication figure.
 
-Legacy entry points (`main.py`, `Training/`, `Evaluations/`) remain for older TBTA/UCF workflows; prefer `experiments/` for new work.
+![Scenario snapshot](docs/img/snapshot.png)
+
+*One instant of a multi-front episode drawn under ground truth, the fused team picture and one
+UAV's own picture (`python -m mUAV_TA.viz`).*
 
 ## Installation
 
-### 1. Python environment
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux/macOS: source .venv/bin/activate
-pip install gymnasium pettingzoo tianshou torch numpy fastapi uvicorn scipy
-```
+Requires Python ≥ 3.10 and a Rust toolchain (for the geometry core).
 
-### 2. Rust core
 ```bash
+git clone https://github.com/andrekuros/Multi-UAV-TA-gym-env && cd Multi-UAV-TA-gym-env
+python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install maturin
-cd core_sim && maturin develop --release && cd ..
+pip install ./core_sim                                    # Rust core (PyO3)
+pip install -e ".[viz,dev]"                               # framework + renderer + tests
 ```
 
-### 3. Frontend (optional, for 3D viz)
-```bash
-cd frontend && npm install && cd ..
+Python 3.13: PyO3 0.21 needs `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` when building `core_sim`.
+Extras: `viz` (renderer: matplotlib, pillow; MP4 needs `ffmpeg` on PATH), `viewer` (3D web
+viewer backend), `plots` (legacy environment plot helpers), `dev` (pytest).
+
+## Quick start
+
+Run one episode through the harness:
+
+```python
+from mUAV_TA.eval import run_episode
+
+row = run_episode(case="WPS_attn", method="Team-Hungarian", replan="S20+E+D",
+                  idle="patrol", seed=1)
+print(row["n_on_time"], "of", row["n_windowed_tasks"], "windowed tasks served on time")
 ```
 
-## Scenarios
-
-Canonical registry: [`experiments/paper_scenarios.py`](experiments/paper_scenarios.py).
-
-| Suite | Purpose |
-|-------|---------|
-| Static / D1–D3 | Legacy UCF-style strike, attrition, pop-up threats |
-| `WPS_easy` / `WPS_hard` / `WPS_burst` | Windowed Pop-up Strike (primary confirmatory suite: `WPS_hard`) |
-| `WPS_attn` | Multi-front attention stress (no knowledge sharing) |
-| `WPS_commit` | Dual-front + timed commits + rematch penalty |
-| `WPS_escort` | Coalition escort: protect Rec UAVs; multi-fighter slots |
-
-Env presets: `WPS_ENV_FLAGS` (full horizon, time windows on).
-
-**Primary metrics:** `S_WPS` (on-time / miss / distance); escort uses `S_ESC` = `S_WPS` + protected-rec bonus − recon-loss penalty + coverage term.
-
-**Claim boundaries (see `paper/README.md`):** on `WPS_hard` (\(N{=}100\)), Att-Pair / MLP-Pair / Urgency-Pair do not significantly beat Local-Hungarian; `WPS_commit` / `WPS_escort` do not support attention-specific gains vs matched MLP or market baselines.
-
-## Hybrid methods
-
-All hybrids keep a classical assignment engine; learning only reshapes inputs.
-
-| Method | Module | Interface |
-|--------|--------|-----------|
-| Att-Pair / MLP-Pair / Urgency-Pair | `PairCostHybrid.py` | Visibility-masked edge scores → Local-Hungarian (primary WPS_hard) |
-| Att-RAH / MLP-RAH | `AttentionRAH.py`, `ReserveAwareHybrid.py` | Task priorities + soft reserve → Local-Hungarian (legacy) |
-| Att-Commit / MLP-Commit / Urgency-Commit | `AttentionCommit.py` | Priorities + per-agent commit locks → Hungarian on free agents |
-| Att-Coalition / MLP-Coalition / Urgency-Coalition | `AttentionEscort.py` (v2) | Local tokens → cross-attention pair logits → coalition Hungarian |
-
-Import Attention\* / PairCost classes from their modules (not `Hybrid/__init__.py`).
-
-**Classical baselines:** Local/Global Hungarian, Cap-Greedy, CBBA-Replan; for escort also Coalition-Hungarian, Local-CBBA-Coalition, Local-PI-Coalition.
-
-## TAES study harness (`experiments/taes/`, branch `taes-rework`)
-
-The TAES rework treats the **replanning policy**, **information model** and **idle posture** as explicit
-experimental factors applied identically to every allocator.
-
-| Factor | Options |
-|--------|---------|
-| Method `<Info>-<Solver>[-Feas]` | Info: `Local` (per-UAV mask), `Team` (fused C2 picture), `Global` (no mask). Solver: `Hungarian`, `CBBA`, `PI`, `UrgencyPair`, `AttContextPair`/`MLPContextPair`/`GNNContextPair` (local only). `-Feas`: drop edges that cannot finish before the hard deadline. |
-| Replan `--replan` | `P<k>` every k steps (clock), `S<k>` k steps since last replan (legacy), `E` events, `D` discovery (a UAV's known set grew), `A` every step; join with `+`, e.g. `S20+E+D`. Legacy Local/Global/CBBA/PI = `S20+E`; legacy hybrids = `P15+E`. |
-| Idle `--idle` | `rtb` (legacy: return to base) or `patrol` (area-partition patrol loops). |
-| Seeds `--split` | `test` = 0–199, `val` = 5000–5199; training uses ≥100000 (`experiments/taes/seeds.py`). |
-| CRN | On by default: engagement outcomes use a separate RNG stream so each seed's scenario is identical across methods (`--no-crn` = legacy). |
-| Progress | On by default: a UAV released by an allocation reset and re-assigned the task it was servicing resumes it (`--legacy-reset` = legacy restart-from-zero; with `--no-crn --legacy-reset` the original numbers are reproduced seed-for-seed, see `tests/`). |
-
-**Benchmarks and bound.**
-- `Oracle-Clairvoyant`: knows the seed's whole pop-up script (two-pass: a recording run, then the planned run), full information, deadline mask, and pre-positions idle UAVs at upcoming spawns. A strong heuristic, not a proof of optimality.
-- `WPS_attn_det`: WPS_attn with static pop-ups only (no moving threats / stochastic engagements), same fleet, fronts, windows, sensing and attrition.
-- `TaskAllocation/OptimizationBased/wps_bound.py`: exact MILP (multi-vehicle orienteering with time windows, multi-pass service) built as a *relaxation* of the simulator, so its optimum/dual bound upper-bounds the on-time count of any policy on `WPS_attn_det`. `Oracle-MILPReplay` executes the routes of a conservative version of the same MILP in the simulator (an achievable clairvoyant value); the CSV reports `milp_bound`.
+Run a factorial grid and test it (one CSV row per episode):
 
 ```bash
-python -m experiments.taes.run --cases WPS_attn \
-  --methods Local-Hungarian,Local-Hungarian-Feas,Team-Hungarian,Global-Hungarian,Local-UrgencyPair \
-  --replan S20+E,P15+E,S20+E+D --idle rtb,patrol --split test --n 200 \
-  --out experiments/results/taes/attn_grid.csv
-python -m experiments.taes.stats experiments/results/taes/attn_grid.csv \
-  --baseline "Local-Hungarian|S20+E|rtb" --metric n_on_time
-python -m pytest tests -q   # harness identities (AWACS, CRN, replan grammar)
+python -m mUAV_TA.eval.run --cases WPS_attn \
+    --methods Local-Hungarian,Team-Hungarian,Global-Hungarian \
+    --replan S20+E,S20+E+D --idle rtb,patrol --n 200 --out results/grid.csv
+python -m mUAV_TA.eval.stats results/grid.csv --baseline "Local-Hungarian|S20+E|rtb"
+python -m mUAV_TA.eval.contrasts results/grid.csv
 ```
 
-Python 3.13: build the Rust core with `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 maturin develop --release`
-(PyO3 0.21 officially supports up to 3.12). The TAES harness does not need `tianshou`.
-
-## Train / eval quick-start
-
-Checkpoints write to `dqn_Custom/` (gitignored). Result CSVs under `experiments/results/` are generated locally (`*.csv` gitignored).
+Render an instant, or the whole episode:
 
 ```bash
-# Pair-cost hybrid on WPS_hard (primary)
-python experiments/train_pair_cost.py --phase il --episodes 240 --case WPS_hard
-python experiments/train_pair_cost.py --phase il --mlp --episodes 240 --case WPS_hard
-python experiments/train_pair_cost.py --phase rl --episodes 200 --case WPS_hard
-python experiments/train_pair_cost.py --phase rl --mlp --episodes 200 --case WPS_hard
-python experiments/wps_eval.py --suite WPS_hard --episodes 100 \
-  --algorithms "Local-Hungarian,Urgency-Pair,MLP-Pair,Att-Pair,Global-Hungarian"
-
-# Legacy Att-RAH on WPS_hard
-python experiments/train_att_rah.py --episodes 400 --case WPS_hard
-python experiments/wps_eval.py --suite WPS_hard --episodes 100
-
-# Att-Commit on WPS_commit
-python experiments/train_att_commit.py --episodes 280 --case WPS_commit
-python experiments/wps_eval.py --suite WPS_commit --episodes 100 \
-  --algorithms "Local-Hungarian,Urgency-Commit,MLP-Commit,Att-Commit,Global-Hungarian"
-
-# Att-Coalition v2 on WPS_escort
-python experiments/train_escort.py --episodes 400 --case WPS_escort
-python experiments/train_escort.py --mlp --episodes 400 --case WPS_escort
-python experiments/escort_eval.py --episodes 100 --tag att_v2_n100
-```
-
-Optional Att-Coalition hyperparam search: `python experiments/search_att_escort.py`.
-
-Smoke tests: `python experiments/test_escort.py`.
-
-Metric-weight sensitivity (offline, from episode CSVs):
-
-```bash
-python experiments/wps_eval.py --suite WPS_hard --episodes 100 \
-  --algorithms "Local-Hungarian,Att-RAH" --att-rah dqn_Custom/policy_AttRAH_WPS_hard_taes.pth \
-  --episodes-out experiments/results/wps_final_eval_episodes.csv
-python experiments/wps_metric_sensitivity.py \
-  --csv experiments/results/wps_final_eval_episodes.csv
-```
-
-## Publication renderer (`mUAV_TA/viz/`)
-
-Records an episode with the TAES harness (ground truth, every UAV's known-task set, assignments,
-window outcomes, replan instants) and draws any information picture of any instant as a vector
-figure or an animation. Views: `global`, `team` (union of the UAV pictures), `local:<uav name>`.
-
-```bash
-python -m mUAV_TA.viz record   --case WPS_attn --method Team-Hungarian --replan S20+E+D \
-                               --idle patrol --seed 1 --out trace.json
-python -m mUAV_TA.viz snapshot trace.json --t 60 --views global,team,local:R1_agent0 --out snap.pdf
+python -m mUAV_TA.viz record   --case WPS_attn --method Team-Hungarian --replan S20+E+D --idle patrol --seed 1 --out trace.json
+python -m mUAV_TA.viz snapshot trace.json --t 60 --views global,team,local:R1_agent0 --out snapshot.pdf
 python -m mUAV_TA.viz animate  trace.json --views global,team,local:R1_agent0 --out episode.mp4
 ```
 
-From Python: `run_episode(..., trace=EpisodeRecorder())`, then `snapshot_figure(trace, t, views)`
-or `draw_frame(ax, trace, i, view)` for custom layouts. The trace is plain JSON (schema in
-`recorder.py`). Paper Fig. 1 is `experiments/taes/plot_taes.py::snapshot`.
+Use the environment directly (PettingZoo `ParallelEnv`):
 
-## 3D visualization
+```python
+from mUAV_TA.eval import make_env
 
-The API prefers `experiments/results/wps_escort_replay.json`, then `wps_commit_replay.json`.
-
-```bash
-python experiments/generate_simulation_replay.py --scenario WPS_escort --seed 0
-# or: --scenario WPS_commit
+env = make_env("WPS_attn", idle="patrol", crn=True)
+obs, info = env.reset(seed=0)
+obs, rewards, terms, truncs, info = env.step({})   # actions: {agent_name: task index}
 ```
 
-**Terminal 1 — API** (`http://localhost:8000`):
+## What is in the box
+
+| Component | Where | Docs |
+|---|---|---|
+| Environment: kinematics, tasks, windows, threats, attrition, sensing, knowledge sets | `mUAV_TA/DroneEnv.py`, `DroneEnvComponents.py` | [architecture](docs/architecture.md) |
+| Scenario registry (33 cases) | `mUAV_TA/scenarios.py` | [scenarios](docs/scenarios.md) |
+| Evaluation harness: methods, information models, replanning grammar, seeds, CRN, stressors | `mUAV_TA/eval/` | [evaluation](docs/evaluation.md) |
+| Allocators and the exact MILP bound | `TaskAllocation/` | [evaluation](docs/evaluation.md#methods) |
+| Paired statistics (bootstrap CIs, sign-flip tests, Holm) | `mUAV_TA/eval/stats.py`, `contrasts.py` | [evaluation](docs/evaluation.md#statistics) |
+| Publication renderer and episode recorder | `mUAV_TA/viz/` | [visualization](docs/visualization.md) |
+| 3D web viewer | `frontend/`, `server/api.py` | [frontend/README](frontend/README.md) |
+| Rust geometry core | `core_sim/` | [architecture](docs/architecture.md#rust-core) |
+
+## Methods at a glance
+
+Methods are named `<Info>-<Solver>[-Feas]`, for example `Team-Hungarian`, `Local-CBBA-L3`,
+`Global-RollingMILP` or `Local-Hungarian-Feas`.
+
+| Solver | Description |
+|---|---|
+| `Hungarian` | Rectangular assignment (SciPy) over visible, capable agent–task edges |
+| `HungarianCommit` | Hungarian on uncommitted UAVs only; UAVs en route to or serving an open task keep it |
+| `CBBA` | Consensus-based bundle auction, bundle length 1 (1.x configuration) |
+| `CBBA-L<n>` | Time-extended CBBA: bundles of up to *n* tasks, clock-correct arrival times and deadline test, receding horizon |
+| `PI` | Performance-impact task inclusion/removal |
+| `UrgencyPair` | Hungarian with hand-designed urgency/scarcity/distance edge shaping (local picture) |
+| `RollingMILP` | Rolling-horizon routing: re-solves the conservative orienteering MILP over known tasks at each replan |
+| `-Feas` suffix | Remove edges that cannot finish before the task's hard deadline |
+| `Oracle-Clairvoyant`, `Oracle-MILPReplay` | Benchmarks that know the seed's future pop-ups |
+
+Replanning policies are `+`-joined tokens: `P<k>` (clock), `S<k>` (k steps since the last
+replan), `E` (events), `D` (discovery: a UAV's known set grew) and `A` (every step), for
+example `S20+E+D`. See [evaluation](docs/evaluation.md#replanning-policies).
+
+## Reproducibility
+
+- Seeds: test `0–199`, validation `5000–5199`, training `≥100000` (`mUAV_TA/eval/seeds.py`).
+- Common random numbers (default): engagement outcomes use their own RNG stream, so pop-up
+  spawns, types and positions are identical across methods for a seed (regression-tested).
+- All methods are deterministic given the seed except `RollingMILP`, whose MILP solves have a
+  1 s wall-clock limit.
+- `--no-crn --legacy-reset` reproduces 1.x results seed for seed (`tests/`).
+
 ```bash
-python server/api.py
+pytest -q
 ```
 
-**Terminal 2 — dashboard:**
-```bash
-cd frontend && npm run dev
-```
+## Research using this framework
 
-Play/pause, scrubbing, event timeline, sensing/assignment overlays, JSON download.
+- A. R. Kuroswiski, *When and Where to Replan: Information, Replanning Policy, and Search
+  Posture in Multi-UAV Allocation of Perishable Tasks* (submitted to IEEE TAES). Manuscript,
+  results and reproduction scripts are kept in a separate repository, built on v2.0.0.
 
-## Paper
+## Versions
 
-IEEE-style draft: [`paper/main.tex`](paper/main.tex). See [`paper/README.md`](paper/README.md) for compile steps and claim boundaries.
+- **2.0.0**: framework release; see [CHANGELOG](CHANGELOG.md) for changes and migration from 1.x.
+- **1.0.0**: the previous `main` (learned TBTA/RL hybrids, training scripts, earlier paper
+  material); see tag `v1.0.0`.
 
-Standalone (Overleaf-friendly) mirror: [andrekuros/Multi-UAV-TA-paper](https://github.com/andrekuros/Multi-UAV-TA-paper) — synced from `paper/` via `git subtree` (Cursor keeps this full monorepo):
+## Citing
 
-```bash
-git subtree push --prefix=paper paper main   # after committing paper changes here
-git subtree pull --prefix=paper paper main --squash
-```
-
-## AI development
-
-See [`AI_DEVELOPMENT_GUIDE.md`](AI_DEVELOPMENT_GUIDE.md) for architectural rules when extending the env, Rust core, or hybrids.
-
-## Legacy TBTA track
-
-[`RL_EXPERIMENT_PLAN.md`](RL_EXPERIMENT_PLAN.md) documents the older shared-DQN / `F_Reward` / UCF scaling experiments. Prefer the WPS hybrid pipeline above for publication work.
+See [`CITATION.cff`](CITATION.cff).
